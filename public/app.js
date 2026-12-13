@@ -14,7 +14,7 @@ const BAND_VARS = { "Outstanding": "--b-out", "Exceeds Expectations": "--b-exc",
   "Needs Improvement": "--b-ni", "Unsatisfactory": "--b-uns" };
 const BAND_SHORT = { "Outstanding": "Outstanding", "Exceeds Expectations": "Exceeds", "Meets Expectations": "Meets",
   "Needs Improvement": "Needs improvement", "Unsatisfactory": "Unsatisfactory" };
-const TITLES = { overview: "Overview", groups: "Details", report: "Remediation report" };
+const TITLES = { overview: "Overview", groups: "Demographic fairness", report: "Remediation report" };
 const SPARK = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 2.5l1.6 4.1 4.1 1.6-4.1 1.6L10 14l-1.6-4.2-4.1-1.6 4.1-1.6zM15.5 13l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>`;
 
 const state = { loaded: false, loading: false, csv: null, name: null, dims: null, top: "Exceeds or Outstanding", thr: 0.8, dept: "All", ref: "independent",
@@ -151,6 +151,7 @@ function renderAll() {
   renderContext();
   renderSettings();
   renderChips();
+  renderSuccess();
   if (state.draft && !state.draft.error && state.draft.sig !== sig()) state.draft.stale = true;
   renderDraft();
   route();
@@ -207,6 +208,7 @@ function renderOverview() {
     ${first ? `<p class="v-line"><b>First step:</b> ${esc(first)}</p>` : ""}
     <p class="v-meta">${d.employees.toLocaleString()} employees · by ${esc(dims)}${d.settings.dept !== "All" ? ` · ${esc(d.settings.dept)} only` : ""} · <button type="button" id="scope-edit">Change</button></p>`;
   $("#scope-edit").onclick = openSettings;
+  renderOverviewCards();
 
   // One table: every group, problems first.
   const order = { bad: 0, warn: 1, ok: 2, small: 3 };
@@ -224,6 +226,45 @@ function renderOverview() {
     <p class="hint">Flagged: the AI gives this group a top rating less than ${Math.round(d.settings.thr * 100)}% as often as the best-treated group. A signal to investigate, not proof of discrimination.</p>`;
   $$("#simple-table tr[data-dim]").forEach((tr) => tr.onclick = () => { state.activeDim = +tr.dataset.dim; renderTabs(); renderGroups(); go("groups"); });
   renderScorecard();
+}
+
+/* Summary cards and audit settings on the overview. */
+function renderOverviewCards() {
+  const d = state.data, a = d.averages || {}, o = d.options;
+  const groups = d.dims.flatMap((r) => r.groups);
+  const flagged = groups.filter((g) => g.status === "bad").length, watch = groups.filter((g) => g.status === "warn").length;
+  const nDept = o.dept_column ? (d.settings.dept !== "All" ? 1 : o.departments.length) : 0;
+  const sc = (v) => (v == null ? "—" : v.toFixed(1));
+  const cards = [
+    { l: "Employees audited", v: d.employees.toLocaleString(), n: nDept ? (d.settings.dept !== "All" ? `${esc(d.settings.dept)} only` : `Across ${nDept} departments`) : "" },
+    { l: "Groups flagged", v: String(flagged), cls: flagged ? "bad" : "", n: flagged ? "Need investigation" + (watch ? `, ${watch} to watch` : "") : watch ? `${watch} to watch` : "None below the fairness line" },
+    { l: "Average AI recommendation", v: sc(a.ai_avg), n: a.ai_avg == null ? "Needs an AI score" : `Out of 100 · top rating for ${pct(a.ai_top)}` },
+    { l: "Average reference rating", v: sc(a.ref_avg), n: a.ref_avg == null ? "Needs a reference score" : `Out of 100 · top rating for ${pct(a.ref_top)}` },
+  ];
+  $("#ov-kpis").innerHTML = cards.map((c) => `<div class="kpi"><div class="k-label">${c.l}</div><div class="k-value${c.cls ? " " + c.cls : ""}">${c.v}</div><div class="k-note">${c.n}</div></div>`).join("");
+  const t = o.thresholds, pp = (x) => (x * 100).toFixed(0);
+  const rows = [
+    ["AI decision source", "AI recommendation (the rating the AI tool recommends)"],
+    ["Reference benchmark", d.has_truth ? esc((d.ref_sources || {})[d.settings.ref_source] || "") : "None provided"],
+    ["Rating scale", d.has_scores ? "0–100 appraisal score, five rating bands" : "Five rating bands"],
+    ["Top rating means", esc(d.settings.top)],
+    ["Groups compared", esc(joinAnd(d.dims.map((r) => label(r.dim))))],
+    ["Departments", d.settings.dept === "All" ? "All" : esc(d.settings.dept)],
+    ["Fairness thresholds", `Impact ratio ${d.settings.thr.toFixed(2)} (four-fifths rule) · parity gap ${pp(t.parity)} points · equalised odds ${pp(t.equalised_odds)} points`],
+    ["Small groups", `Fewer than ${o.min_n} people: not judged · fewer than ${o.min_show}: hidden`],
+  ];
+  $("#ov-config").innerHTML = `<table class="data config"><tbody>${rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join("")}</tbody></table>`;
+}
+
+/* Success criteria for the next audit, on the report page. */
+function renderSuccess() {
+  const d = state.data, el = $("#success-card");
+  if (!el) return;
+  const recs = (d.recommendations || []).filter((x) => x.success);
+  el.hidden = !recs.length;
+  el.innerHTML = `<div class="card-head"><div><h2>Success criteria for the next audit</h2>
+      <p class="card-sub">Re-run by ${esc(fmtDate(d.follow_up_date))} with the same settings. The actions worked when each line below is met.</p></div></div>
+    <ul class="success">${recs.map((x) => `<li><span class="badge ${x.priority === "High" ? "bad" : x.priority === "Medium" ? "warn" : "small"}">${x.priority}</span><span>${esc(x.success)}<span class="muted"> ${esc(x.owner)}</span></span></li>`).join("")}</ul>`;
 }
 
 function renderMatrix() {
@@ -284,14 +325,20 @@ function renderGroups() {
   const lo = d.has_scores && (pool.length ? pool : visible(r)).reduce((a, b) => (b.score_gap < a.score_gap ? b : a));
   const t = d.options.thresholds, pp = (x) => (x * 100).toFixed(0);
   const irNote = r.status === "bad" ? `below ${t.impact_ratio.toFixed(2)}` : r.status === "warn" ? `monitor, below ${t.monitor.toFixed(2)}` : "within threshold";
+  const ptsV = (x) => (x == null ? "—" : (x * 100).toFixed(1) + " pts");
   const tiles = [
-    { l: "Fairness ratio (lowest)", v: r2(r.worst_di), n: `<span class="dot ${r.status}"></span> ${esc(r.worst_group)}: ${irNote}` },
-    { l: "Top-rating gap", v: pct(r.dpd, 1), n: `<span class="dot ${r.flags.parity ? "bad" : "ok"}"></span> ${r.flags.parity ? "Above" : "Within"} the ${pp(t.parity)}-point threshold` },
-    { l: "Misses strong performers", v: pct(r.eod, 1), n: !d.has_truth ? "Needs a reference rating"
-        : `<span class="dot ${r.flags.equalised_odds ? "bad" : "ok"}"></span> ${r.flags.equalised_odds ? "Above" : "Within"} the ${pp(t.equalised_odds)}-point threshold` },
-    { l: "AI score vs reference (lowest)", v: lo ? pts(lo.score_gap) : "—", n: lo ? esc(lo.group) : "Needs both scores" },
+    { l: "Demographic parity difference", v: ptsV(r.dpd), cls: r.flags.parity ? "bad" : "ok",
+      n: `<span class="dot ${r.flags.parity ? "bad" : "ok"}"></span> Gap in top-rating rates. Threshold ${pp(t.parity)} points` },
+    { l: "Disparate impact ratio", v: r2(r.worst_di), cls: r.status === "bad" ? "bad" : r.status === "warn" ? "warn" : "ok",
+      n: `<span class="dot ${r.status}"></span> ${esc(r.worst_group)}: ${irNote}. Four-fifths threshold ${t.impact_ratio.toFixed(2)}` },
+    { l: "Equalised odds difference", v: d.has_truth ? ptsV(r.eod) : "—", cls: !d.has_truth ? "" : r.flags.equalised_odds ? "bad" : "ok",
+      n: !d.has_truth ? "Needs a reference rating"
+        : `<span class="dot ${r.flags.equalised_odds ? "bad" : "ok"}"></span> Strong performers missed or others favoured. Threshold ${pp(t.equalised_odds)} points` },
+    { l: "AI − reference score (lowest)", v: lo ? pts(lo.score_gap) : "—", n: lo ? `${esc(lo.group)}, average on the 0–100 score` : "Needs both scores" },
   ];
-  $("#dim-metrics").innerHTML = tiles.map((t) => `<div class="kpi"><div class="k-label">${t.l}</div><div class="k-value">${t.v}</div><div class="k-note">${t.n}</div></div>`).join("");
+  $("#dim-metrics").innerHTML = tiles.map((t) => `<div class="kpi"><div class="k-label">${t.l}</div><div class="k-value${t.cls ? " " + t.cls : ""}">${t.v}</div><div class="k-note">${t.n}</div></div>`).join("");
+  $("#p-scores").innerHTML = `<div class="chart">${chartScores(r, 1000)}</div>`;
+  $("#top-select").innerHTML = d.options.top_options.map((o) => `<option ${o === d.settings.top ? "selected" : ""}>${esc(o)}</option>`).join("");
   $("#p-odds").innerHTML = `<div class="chart">${chartOdds(r, 470)}</div>`;
   $("#p-gap").innerHTML = `<div class="chart">${chartGap(r, 470)}</div>`;
   $("#p-mix").innerHTML = `<div class="chart">${chartMix(r, 1000)}</div>`;
@@ -351,6 +398,25 @@ function chartRates(r, W, big) {
         <text x="${sx(line)}" y="${top - 16}" text-anchor="middle" class="ink">Fairness line: ${Math.round(d.settings.thr * 100)}% of ${esc(r.reference)} (${pct(line)})</text>`;
   return `${truth ? key([["--ai", "AI recommendation"], ["--mgr", "Reference rating"]]) : ""}
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Share of each group recommended for a top rating by the AI${truth ? " and rated top in the reference rating" : ""}">${s}</svg>`;
+}
+
+function chartScores(r, W) {
+  const d = state.data, g = visible(r), LAB = 150, PADR = 60;
+  if (!d.has_scores) return `<h3>AI recommendation vs reference rating</h3><div class="note-box">Needs both an AI recommendation score and a reference score.</div>`;
+  const bh = 14, gap = 3, rowH = 2 * bh + gap + 22, top = 8, H = top + g.length * rowH + 24, pw = W - LAB - PADR, sx = (v) => LAB + ((v || 0) / 100) * pw;
+  let s = ticks(1).map((t) => `<line class="grid" x1="${sx(t * 100)}" x2="${sx(t * 100)}" y1="${top - 4}" y2="${H - 22}"/><text x="${sx(t * 100)}" y="${H - 6}" text-anchor="middle">${Math.round(t * 100)}</text>`).join("");
+  g.forEach((x, i) => {
+    const y0 = top + i * rowH + 4, y1 = y0 + bh + gap;
+    const tip = esc(`<b>${x.group}</b><br>Average AI recommendation ${x.ai_avg.toFixed(1)}<br>Average reference rating ${x.mgmt_avg.toFixed(1)}<br>Difference ${pts(x.score_gap)}`);
+    s += rowLabel(x, y0 + bh - 2, LAB);
+    s += `<rect class="hit" x="${LAB}" y="${y0 - 4}" width="${pw + PADR}" height="${rowH - 10}" data-tip="${tip}"/>`;
+    s += `<path d="${barPath(LAB, y0, sx(x.ai_avg) - LAB, bh)}" style="fill:var(--ai)" data-tip="${tip}"/><text x="${sx(x.ai_avg) + 6}" y="${y0 + bh / 2}" dominant-baseline="middle" class="ink">${x.ai_avg.toFixed(1)}</text>`;
+    s += `<path d="${barPath(LAB, y1, sx(x.mgmt_avg) - LAB, bh)}" style="fill:var(--mgr)" data-tip="${tip}"/><text x="${sx(x.mgmt_avg) + 6}" y="${y1 + bh / 2}" dominant-baseline="middle">${x.mgmt_avg.toFixed(1)}</text>`;
+  });
+  s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 4}" y2="${H - 22}"/>`;
+  return `<div class="card-head"><div><h2>AI recommendation vs reference rating</h2><p class="card-sub">Average score out of 100 for each group. A shorter blue bar than orange means the AI scores the group lower than the reference does.</p></div></div>
+    ${key([["--ai", "AI recommendation"], ["--mgr", "Reference rating"]])}
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Average AI recommendation and reference scores by group">${s}</svg>`;
 }
 
 function chartOdds(r, W) {
@@ -418,13 +484,15 @@ function chartMix(r, W) {
 function tableDim(r) {
   const d = state.data;
   const cols = [["Group", (x) => esc(x.group) + (x.group === r.reference ? " <span class='muted'>(comparison group)</span>" : ""), ""],
-    ["People", (x) => x.n, "num"], ["AI top rate", (x) => pct(x.selection_rate, 1), "num"]];
-  if (d.has_truth) cols.push(["Reference top rate", (x) => pct(x.mgmt_rate, 1), "num"]);
-  cols.push(["Fairness ratio", (x) => r2(x.impact_ratio), "num"]);
+    ["People", (x) => x.n, "num"]];
+  const avg = (v) => (v == null ? "—" : v.toFixed(1));
+  if (d.has_scores) cols.push(["AI avg.", (x) => avg(x.ai_avg), "num"], ["Reference avg.", (x) => avg(x.mgmt_avg), "num"]);
+  cols.push(["AI top-rating %", (x) => pct(x.selection_rate, 1), "num"]);
+  if (d.has_truth) cols.push(["Reference top-rating %", (x) => pct(x.mgmt_rate, 1), "num"]);
+  cols.push(["Impact ratio", (x) => r2(x.impact_ratio), "num"]);
   cols.push(["Likely real?", (x) => x.suppressed ? "Hidden" : (x.status === "bad" || x.status === "warn") ? esc(evidenceText(x)) : "", ""]);
-  if (d.has_scores) cols.push(["AI − reference score", (x) => pts(x.score_gap), "num"]);
-  if (d.has_truth) cols.push(["Strong performers recommended", (x) => pct(x.tpr, 1), "num"], ["Others recommended", (x) => pct(x.fpr, 1), "num"]);
-  cols.push(["Status", (x) => `<span class="st"><span class="dot ${x.status}"></span>${STATUS[x.status]}</span>`, ""]);
+  const SHORT = { bad: "Flagged", warn: "Watch", ok: "OK", small: "Too few to judge" };
+  cols.push(["Status", (x) => `<span class="st"><span class="dot ${x.status}"></span>${x.suppressed ? "Hidden" : SHORT[x.status] || STATUS[x.status]}</span>`, ""]);
   return `<table class="data"><thead><tr>${cols.map(([h, , c]) => `<th class="${c}">${h}</th>`).join("")}</tr></thead>
     <tbody>${r.groups.map((x) => `<tr>${cols.map(([, f, c]) => `<td class="${c}">${f(x)}</td>`).join("")}</tr>`).join("")}</tbody></table>
     ${r.groups.some((x) => x.status === "small" && !x.suppressed) ? `<p class="hint">* Fewer than ${d.options.min_n} people: shown, but not used to judge fairness.</p>` : ""}${hiddenNote(r)}`;
@@ -811,6 +879,8 @@ function bind() {
   $("#close-chat").addEventListener("click", closeChat);
   $("#scrim").addEventListener("click", closeChat);
   $("#see-details").addEventListener("click", () => go("groups"));
+  $("#config-edit").addEventListener("click", openSettings);
+  $("#top-select").addEventListener("change", (e) => { state.top = e.target.value; scheduleRun(); });
   $("#simple-report").addEventListener("click", () => { go("report"); if (!state.draft || state.draft.error || state.draft.stale) draftReport(); });
   if ($("#askbar")) $("#askbar").addEventListener("submit", (e) => { e.preventDefault(); const v = $("#askbar-input").value; $("#askbar-input").value = ""; if (v.trim()) ask(v); else openChat(); });
   if ($("#suggest")) $("#suggest").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) ask(b.textContent); });

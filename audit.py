@@ -441,7 +441,7 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
         bad = bad[bad["significant"].astype(bool)]
         if len(weak):
             recs.append(Rec("Medium", f"Possible gap for {', '.join(weak['group'])} ({L}) could be chance",
-                "; ".join(f"the AI recommends a top rating for {pct(x.selection_rate)} of {x.group} employees (ratio "
+                "The AI recommends a top rating for " + "; ".join(f"{pct(x.selection_rate)} of {x.group} employees (ratio "
                           f"{r2(x.impact_ratio)}, p = {x.p_value:.2f})" for x in weak.itertuples())
                 + f", compared with {pct(ref.selection_rate)} for {r.reference}. The ratio is below {thr}, but a gap "
                   f"this size could arise by chance in groups of this size.",

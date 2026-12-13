@@ -204,6 +204,10 @@ def run_audit(body: dict) -> dict:
     return clean({
         "source": source,
         "employees": len(p.df),
+        "averages": {"ai_avg": float(p.df["ai_score"].mean()) if p.has_scores else None,
+                    "ref_avg": float(p.df["mgmt_score"].mean()) if p.has_scores else None,
+                    "ai_top": float(p.df["decision"].mean()),
+                    "ref_top": float(p.df["qualified"].mean()) if p.has_truth else None},
         "settings": {"dims": p.dims, "top": top, "thr": thr, "dept": dept, "ref_source": ref_source},
         "defaults": {"dims": default_dims, "top": audit.DEFAULT_TOP, "thr": audit.DEFAULT_THR, "dept": "All",
                      "ref_source": audit.DEFAULT_REF},
