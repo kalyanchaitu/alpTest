@@ -680,3 +680,4 @@ ul.success .badge { flex: none; min-width: 62px; text-align: center; }
 .brand-sub { font-size: 11.5px; }
 .brand .icon-btn { margin-right: -4px; }
 @media (max-width: 860px) { .app { grid-template-columns: minmax(0, 1fr); } }
+.side { --side-bg: #142c46; --ink-2: #bfcddb; --ink-3: #8aa0b6; --hover: rgba(255,255,255,.08); }
