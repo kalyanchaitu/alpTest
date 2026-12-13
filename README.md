@@ -63,8 +63,8 @@ The assistant uses the same library for policy questions ("Can employees appeal 
 
 ## What it shows
 
-- **Overview:** a plain-language verdict (what the AI does, how sure we are, what to do first); a card for each group to look at, in sentences with a small AI-vs-reference chart; and a scorecard of all four fairness metrics per dimension against their thresholds (impact ratio < 0.80, parity > 10 points, equalised odds > 10 points, distribution check by visual review), with a one-line explanation of each metric.
-- **Group analysis (detail for each dimension):** the impact ratio for every group, parity difference, equalised odds difference, top-rating rates (AI recommendation vs reference rating, with the four-fifths line), true and false positive rates, the average AI − reference score gap, the rating-band mix, and a table of every figure.
+- **Overview:** the verdict and first step, then one table with every group: how often the AI gives it a top rating, how often the reference rating does, and a status (Flagged, Watch, OK). Buttons lead to the details and the report.
+- **Details:** all fairness checks per dimension in plain words with the technical name alongside (fairness ratio = impact ratio, top-rating gap = parity difference, misses strong performers = equalised odds, rating mix = distribution check), each against its threshold; one chart of top-rating rates per group; and, folded away under "More charts and figures", the strong-performer chart, the AI − reference score gap, the rating-band mix, every figure and the fairness ratio for every group.
 - **Remediation report:** an AI-drafted narrative (executive summary, findings, likely causes, actions table with owners and timing, monitoring), a rule-based report that always works, and downloads (.md report, .csv metrics).
 - **Ask the model:** a chat about the results, with suggested questions.
 - **Settings:** compare up to three dimensions, filter to one department, choose what counts as a top rating, adjust the impact-ratio threshold, pick the model, and optionally use your own OpenRouter key.

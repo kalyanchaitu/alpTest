@@ -25,7 +25,7 @@
     </button>
     <div class="nav" id="nav">
       <a href="#overview" data-view="overview" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.8"/><rect x="11" y="3" width="6" height="6" rx="1.8"/><rect x="3" y="11" width="6" height="6" rx="1.8"/><rect x="11" y="11" width="6" height="6" rx="1.8"/></svg><span>Overview</span></a>
-      <a href="#groups" data-view="groups" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5"/></svg><span>Group analysis</span></a>
+      <a href="#groups" data-view="groups" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5"/></svg><span>Details</span></a>
       <a href="#report" data-view="report" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M5 2.5h7l3.5 3.5v11.5h-10.5z"/><path d="M8 10h5M8 13h5"/></svg><span>Report</span></a>
     </div>
     <div class="side-foot">
@@ -86,49 +86,45 @@
       <section id="view-overview" class="view" hidden>
         <div class="verdict" id="verdict"></div>
         <div id="notices"></div>
-        <div class="kpis kpis3" id="kpis"></div>
-        <div class="card">
-          <div class="card-head"><h2>Groups to look at</h2><span class="muted small" id="flag-count"></span></div>
-          <div id="gcards"></div>
-        </div>
-        <div class="card">
-          <div class="card-head"><h2>All fairness metrics</h2><span class="muted small">Point at <span class="info-i" aria-hidden="true">i</span> for what a metric means</span></div>
-          <div id="scorecard"></div>
-        </div>
-        <div class="ask-wrap">
-          <h2 class="ask-title">Ask about these results</h2>
-          <form class="askbar" id="askbar">
-            <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M10 2.5l1.6 4.1 4.1 1.6-4.1 1.6L10 14l-1.6-4.2-4.1-1.6 4.1-1.6zM15.5 13l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>
-            <input id="askbar-input" type="text" placeholder="Ask AI about these results…" aria-label="Ask AI about these results" autocomplete="off">
-            <button type="submit" class="btn sm primary">Ask</button>
-          </form>
-          <div class="suggest" id="suggest"></div>
+        <div class="card simple-card">
+          <div id="simple-table"></div>
+          <div class="row simple-actions">
+            <button type="button" class="btn" id="see-details">See details</button>
+            <button type="button" class="btn primary" id="simple-report">Generate report</button>
+          </div>
         </div>
       </section>
 
       <section id="view-groups" class="view" hidden>
+        <div class="card">
+          <div class="card-head"><h2>All fairness checks</h2><span class="muted small">Point at <span class="info-i" aria-hidden="true">i</span> for what a check means</span></div>
+          <div id="scorecard"></div>
+        </div>
         <div class="page-head">
-          <p class="page-sub">How often the AI recommends each group for a top rating, compared with the reference rating.</p>
+          <p class="page-sub">Pick a dimension to see its groups.</p>
           <div class="seg" role="tablist" id="dim-tabs" aria-label="Dimension"></div>
         </div>
-        <div class="kpis" id="dim-metrics"></div>
         <div class="card">
-          <div class="card-head"><div><h2>Top-rating rate: AI recommendation vs reference rating</h2><p class="card-sub" id="readout"></p></div></div>
+          <div class="card-head"><div><h2>How often each group gets a top rating</h2><p class="card-sub" id="readout"></p></div></div>
           <div id="dim-chart"></div>
         </div>
-        <div class="grid2">
-          <div class="card" id="p-odds"></div>
-          <div class="card" id="p-gap"></div>
-        </div>
-        <div class="card" id="p-mix"></div>
-        <div class="card">
-          <div class="card-head"><h2>All figures</h2></div>
-          <div id="dim-table"></div>
-        </div>
-        <div class="card">
-          <div class="card-head"><div><h2>Impact ratio for every group</h2><p class="card-sub">How often the AI recommends each group for a top rating, divided by the rate for the group it recommends most often.</p></div></div>
-          <div id="matrix"></div>
-        </div>
+        <details class="card more">
+          <summary><h2>More charts and figures</h2><span class="muted small">Misses strong performers, score gap, rating mix, every figure</span></summary>
+          <div class="kpis" id="dim-metrics"></div>
+          <div class="grid2">
+            <div class="card" id="p-odds"></div>
+            <div class="card" id="p-gap"></div>
+          </div>
+          <div class="card" id="p-mix"></div>
+          <div class="card">
+            <div class="card-head"><h2>All figures</h2></div>
+            <div id="dim-table"></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h2>Fairness ratio for every group</h2></div>
+            <div id="matrix"></div>
+          </div>
+        </details>
       </section>
 
       <section id="view-report" class="view" hidden>

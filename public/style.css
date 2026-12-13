@@ -527,3 +527,17 @@ table.scorecard th { vertical-align: bottom; }
 .v-meta { color: var(--ink-3); font-size: 13px; margin-top: 10px; line-height: 1.6; }
 .v-meta button { font: inherit; color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border-strong); }
 @media (max-width: 860px) { .gstats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* ---- simple overview */
+.simple-card { padding-top: 8px; }
+table.simple td { padding-top: 13px; padding-bottom: 13px; font-size: 15px; }
+table.simple tbody tr { cursor: pointer; }
+table.simple tbody tr:hover td { background: var(--sunken); }
+table.simple tr.bad td:first-child b { color: var(--bad); }
+table.simple th.num, table.simple td.num { text-align: right; padding-right: 32px; }
+.simple-actions { justify-content: flex-end; gap: 10px; margin-top: 14px; }
+.notice-short { margin-top: 16px; font-size: 13.5px; }
+details.more > summary { display: flex; align-items: baseline; gap: 12px; padding: 2px 0; }
+details.more > summary h2 { margin: 0; font-size: 15px; }
+details.more[open] > summary { margin-bottom: 16px; }
+details.more .card { box-shadow: none; }
