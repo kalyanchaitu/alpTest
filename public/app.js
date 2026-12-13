@@ -198,22 +198,22 @@ function renderOverview() {
     first = "Track these groups in each rating cycle.";
   } else { cls = "ok"; lab = "No bias found"; title = "The AI recommends top ratings for every group at a similar rate."; }
   $("#verdict").innerHTML = `<span class="pill ${cls}"><span class="dot ${cls}"></span>${lab}</span><h2>${esc(title)}</h2>
-    ${sure ? `<p class="v-line"><b>How sure:</b> ${esc(sure)}</p>` : ""}${first ? `<p class="v-line"><b>What to do first:</b> ${esc(first)}</p>` : ""}
-    <p class="scope">${d.employees.toLocaleString()} employees in ${esc(datasetName().toLowerCase() === "sample dataset" ? "the sample dataset" : datasetName())}, compared by ${esc(dims)}${d.settings.dept !== "All" ? ` in ${esc(d.settings.dept)}` : ""}. Top rating means ${esc(d.settings.top.toLowerCase())}. <button type="button" id="scope-edit">Change</button></p>
-    ${bad.length ? `<p class="caveat">A screening signal to investigate, not proof of discrimination.</p>` : ""}`;
+    ${first ? `<p class="v-line"><b>First step:</b> ${esc(first)}</p>` : ""}
+    <p class="v-meta">${d.employees.toLocaleString()} employees · by ${esc(dims)}${d.settings.dept !== "All" ? ` · ${esc(d.settings.dept)} only` : ""} · top rating = ${esc(d.settings.top.toLowerCase())} · <button type="button" id="scope-edit">Change</button>${bad.length ? `<br>A signal to investigate, not proof of discrimination.` : ""}</p>
+`;
   $("#scope-edit").onclick = openSettings;
   $("#suggest").innerHTML = questions().slice(0, 3).map((q) => `<button type="button">${esc(q)}</button>`).join("");
 
   const groups = d.dims.flatMap((r) => visible(r).map((g) => g.status));
   const tiles = [
-    { l: "Employees audited", v: d.employees.toLocaleString(), n: `Compared by ${esc(dims)}` },
+    { l: "Employees audited", v: d.employees.toLocaleString(), n: `${d.dims.length} dimension${d.dims.length > 1 ? "s" : ""}` },
     { l: "Groups to look at", v: `${list.length}<span class="muted" style="font-size:18px"> of ${groups.length}</span>`,
-      n: `${bad.length} below the four-fifths line${warn.length ? `, ${warn.length} close to it` : ""}`,
+      n: `${bad.length} flagged${warn.length ? `, ${warn.length} to monitor` : ""}`,
       viz: `<div class="pips" aria-hidden="true">${groups.slice().sort((a, b) => "bad warn ok small".indexOf(a) - "bad warn ok small".indexOf(b)).map((x) => `<i class="${x}"></i>`).join("")}</div>` },
     d.has_truth
-      ? { l: "Top-rating share: AI vs reference", v: pct(o.ai_top_rate, 1), n: `AI recommends a top rating for ${pct(o.ai_top_rate, 1)} of employees; the reference rating gives one to ${pct(o.mgmt_top_rate, 1)}`,
+      ? { l: "Top ratings: AI vs reference", v: pct(o.ai_top_rate, 1), n: `Reference rating: ${pct(o.mgmt_top_rate, 1)}`,
           viz: `<div class="duo" aria-hidden="true"><span>AI</span><span class="track"><i style="width:${o.ai_top_rate * 100}%;background:var(--ai)"></i></span><span>Reference</span><span class="track"><i style="width:${o.mgmt_top_rate * 100}%;background:var(--mgr)"></i></span></div>` }
-      : { l: "Top-rating share: AI", v: pct(o.ai_top_rate, 1), n: "AI recommends a top rating for this share of employees. No reference rating in the file." },
+      : { l: "Top ratings recommended by AI", v: pct(o.ai_top_rate, 1), n: "No reference rating in the file" },
   ];
   $("#kpis").innerHTML = tiles.map((t) => `<div class="kpi"><div class="k-label">${t.l}</div><div class="k-value">${t.v}</div><div class="k-note">${t.n}</div>${t.viz ? `<div class="k-viz">${t.viz}</div>` : ""}</div>`).join("");
 
@@ -223,40 +223,21 @@ function renderOverview() {
   renderScorecard();
 }
 
-/* A plain-language card for one group: what the AI does, whether the reference rating agrees, how sure we are. */
+/* A compact card for one group: four figures and two tags. */
 function groupCard(it) {
   const d = state.data, { r, g, ref } = it, s = source(it);
-  const them = who(r.dim, g.group, false), others = who(r.dim, ref.group, false);
-  const lines = [`The AI recommends a top rating for <b>${pct(g.selection_rate)}</b> of ${esc(them)}, against <b>${pct(ref.selection_rate)}</b> of ${esc(others)}.`];
-  if (d.has_truth && g.mgmt_rate != null) {
-    lines.push(s.key === "ai"
-      ? `The reference rating rates the two groups about the same (${pct(g.mgmt_rate)} vs ${pct(ref.mgmt_rate)}), so the gap comes from the AI.`
-      : `The reference rating also rates them lower (${pct(g.mgmt_rate)} vs ${pct(ref.mgmt_rate)}), so part of the gap may reflect real performance, or bias in the reference rating. Check both.`);
-  }
-  if (d.has_scores && g.score_gap != null && g.score_gap <= -1)
-    lines.push(`On the 0–100 appraisal score ${info("score")}, the AI gives them <b>${Math.abs(g.score_gap).toFixed(1)} points less</b> than the reference rating does, on average.`);
-  if (r.flags && r.flags.equalised_odds && g.tpr != null) {
-    const pool = visible(r).filter((x) => x.n >= d.options.min_n && x.tpr != null);
-    const lo = pool.reduce((a, b) => (b.tpr < a.tpr ? b : a), pool[0]), hi = pool.reduce((a, b) => (b.tpr > a.tpr ? b : a), pool[0]);
-    if (lo && lo.group === g.group && hi && hi.group !== g.group)
-      lines.push(`Among strong performers (top in the reference rating), the AI recommends <b>${pct(g.tpr)}</b> of ${esc(them)} for a top rating, against <b>${pct(hi.tpr)}</b> of ${esc(who(r.dim, hi.group, false))}: it misses their strong performers more often.`);
-  }
-  const ev = g.p_value == null ? "" : g.significant
-    ? `<span class="ev real">Likely real: a gap this size is very unlikely to be chance (${pv(g)}).</span>`
-    : `<span class="ev">Could be chance (${pv(g)}): watch it, but don't act on this alone.</span>`;
-  const bar = (v, c) => `<span class="gb-track"><i style="width:${Math.max(1, (v || 0) * 100)}%;background:var(${c})"></i></span><span class="gb-v">${pct(v)}</span>`;
-  const bars = `<div class="gbars"><div class="gb-h">AI recommendation</div>
-      <div class="gb-row"><span class="gb-l">${esc(g.group)}</span>${bar(g.selection_rate, "--ai")}</div>
-      <div class="gb-row"><span class="gb-l muted">${esc(ref.group)}</span>${bar(ref.selection_rate, "--ref")}</div>
-      ${d.has_truth ? `<div class="gb-h">Reference rating</div>
-      <div class="gb-row"><span class="gb-l">${esc(g.group)}</span>${bar(g.mgmt_rate, "--mgr")}</div>
-      <div class="gb-row"><span class="gb-l muted">${esc(ref.group)}</span>${bar(ref.mgmt_rate, "--ref")}</div>` : ""}
-      <div class="gb-cap">Share given a top rating</div></div>`;
-  return `<div class="gcard"><div class="gc-main">
-      <div class="gc-head"><span class="badge ${it.level}"><span class="dot ${it.level}"></span>${it.level === "bad" ? "Below the four-fifths line" : "Close to the line"}</span>
-        <h3>${esc(who(r.dim, g.group))}</h3><span class="muted small">${esc(label(r.dim))} · ${g.n} people</span></div>
-      ${lines.map((x) => `<p>${x}</p>`).join("")}${ev}
-      <button type="button" class="link-btn" data-dim="${it.di}">See the charts for ${esc(label(r.dim).toLowerCase())}</button></div>${bars}</div>`;
+  const stat = (lbl, v, sub) => `<div class="gs"><div class="gs-l">${lbl}</div><div class="gs-v">${v}</div><div class="gs-s">${sub}</div></div>`;
+  const stats = [stat("AI recommends a top rating", pct(g.selection_rate), `vs ${pct(ref.selection_rate)} for ${esc(ref.group)}`)];
+  if (d.has_truth && g.mgmt_rate != null) stats.push(stat("Reference rating: top", pct(g.mgmt_rate), `vs ${pct(ref.mgmt_rate)} for ${esc(ref.group)}`));
+  if (d.has_scores && g.score_gap != null) stats.push(stat(`AI score vs reference ${info("score")}`, pts(g.score_gap), "average, 0–100 scale"));
+  if (d.has_truth && g.tpr != null && ref.tpr != null) stats.push(stat(`Strong performers recommended ${info("odds")}`, pct(g.tpr), `vs ${pct(ref.tpr)} for ${esc(ref.group)}`));
+  const tags = [];
+  if (d.has_truth && g.mgmt_rate != null) tags.push(s.key === "ai" ? `<span class="tag">Gap comes from the AI</span>` : `<span class="tag warn">Reference also lower: check both</span>`);
+  if (g.p_value != null) tags.push(g.significant ? `<span class="tag bad">Likely real (${pv(g)})</span>` : `<span class="tag">Could be chance (${pv(g)})</span>`);
+  return `<div class="gcard"><div class="gc-head"><span class="badge ${it.level}"><span class="dot ${it.level}"></span>${it.level === "bad" ? "Flagged" : "Monitor"}</span>
+      <h3>${esc(who(r.dim, g.group))}</h3><span class="muted small">${esc(label(r.dim))} · ${g.n} people</span>
+      <button type="button" class="link-btn gc-go" data-dim="${it.di}">Charts</button></div>
+    <div class="gstats">${stats.join("")}</div><div class="gtags">${tags.join("")}</div></div>`;
 }
 
 function renderMatrix() {

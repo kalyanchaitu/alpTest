@@ -510,3 +510,20 @@ table.scorecard th { vertical-align: bottom; }
 @media (max-width: 860px) { .kpis.kpis3 { grid-template-columns: 1fr; } .gcard { grid-template-columns: 1fr; gap: 12px; } }
 .verdict h2 + .v-line { margin-top: 14px; }
 .ask-wrap .suggest { margin-top: 12px; }
+
+/* ---- compact group cards */
+.gcard { display: block; padding: 16px 2px; }
+.gc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 12px; }
+.gc-head .gc-go { margin-left: auto; }
+.gstats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.gs { background: var(--sunken); border-radius: 10px; padding: 10px 12px; }
+.gs-l { font-size: 12px; color: var(--ink-3); }
+.gs-v { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.gs-s { font-size: 12px; color: var(--ink-3); }
+.gtags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.tag { font-size: 12px; padding: 3px 9px; border-radius: 99px; background: var(--sunken); color: var(--ink-2); border: 1px solid var(--border); }
+.tag.bad { color: var(--bad); background: var(--bad-bg); border-color: var(--bad-line); }
+.tag.warn { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-line); }
+.v-meta { color: var(--ink-3); font-size: 13px; margin-top: 10px; line-height: 1.6; }
+.v-meta button { font: inherit; color: var(--ink); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--border-strong); }
+@media (max-width: 860px) { .gstats { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
