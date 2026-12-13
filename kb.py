@@ -155,11 +155,12 @@ def queries_for(payload: dict) -> list[tuple[str, str]]:
         name = str(dim.get("dimension", "")).lower()
         hint = next((v for k, v in PROXY_HINTS.items() if k in name), f"{name} proxy inputs")
         qs.append((f"Possible proxies for {name}", f"audit AI inputs {hint} remove reduce weight"))
-        if any(_num(g.get("ai_minus_manager_score")) <= -1 for g in flagged):
-            qs.append(("AI scores lower than managers", "managers rate groups same AI rates lower gap comes from AI inputs model"))
+        if any(_num(g.get("ai_minus_reference_score", g.get("ai_minus_manager_score"))) <= -1 for g in flagged):
+            qs.append(("AI recommends lower than the reference rating",
+                       "reference rating groups same AI recommendation lower gap comes from AI inputs model"))
         tprs = [_num(g.get("true_positive_rate")) for g in groups if g.get("true_positive_rate")]
         if len(tprs) > 1 and max(tprs) - min(tprs) > 10:
-            qs.append(("AI misses strong performers", "true positive rate misses strong performers second-level review AI lower than objective results"))
+            qs.append(("AI misses strong performers", "true positive rate misses strong performers second-level review sign-off AI recommendation lower than reference rating flagged group"))
     if any(g.get("low_sample") for d in payload.get("dimensions", []) for g in d.get("groups", [])):
         qs.append(("Small groups", "small groups uncertainty fewer than 30 people pool cycles"))
     qs.append(("Vendor accountability", "share findings vendor model team explanation remediation plan retest"))

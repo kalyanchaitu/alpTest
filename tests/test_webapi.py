@@ -62,7 +62,8 @@ def test_audit_settings_and_department():
     status, d = call("POST", "audit", {"dept": "Sales", "top": "Outstanding only", "thr": 0.75, "dims": ["gender", "region"]})
     assert status == 200
     assert d["source"].endswith("Sales only") and d["employees"] < 1000
-    assert d["settings"] == {"dims": ["gender", "region"], "top": "Outstanding only", "thr": 0.75, "dept": "Sales"}
+    assert d["settings"] == {"dims": ["gender", "region"], "top": "Outstanding only", "thr": 0.75, "dept": "Sales",
+                             "ref_source": "independent"}
 
 
 def test_audit_uploaded_csv_with_scores_only():
@@ -76,7 +77,7 @@ def test_audit_uploaded_csv_with_scores_only():
 
 
 @pytest.mark.parametrize("body,msg", [
-    ({"csv": "a,b\n1,2\n"}, "No AI rating"),
+    ({"csv": "a,b\n1,2\n"}, "No AI recommendation"),
     ({"thr": 2}, "between 0.50 and 0.95"),
     ({"top": "Best"}, "Unknown top-rating"),
     ({"dept": "Nowhere"}, "Department not found"),

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rating Fairness Audit</title>
-<meta name="description" content="Audit AI-suggested performance ratings for demographic bias and generate a remediation report.">
+<meta name="description" content="Audit AI recommendations for performance ratings for demographic bias and generate a remediation report.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%230E7C7B'/><path d='M9 21h14M16 9v12M10 13h12M10 13l-3 5h6zM22 13l-3 5h6z' stroke='white' stroke-width='1.8' fill='none' stroke-linejoin='round' stroke-linecap='round'/></svg>">
 <script>try{const t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -60,7 +60,7 @@
         <div class="empty">
           <div class="empty-badge"><span class="dot ok"></span>Your data stays in memory and is never stored</div>
           <h2 class="hero">Is your AI rating tool fair to every employee?</h2>
-          <p class="empty-lede">Upload AI-suggested performance ratings. In seconds you'll see which groups are rated differently, whether the gap comes from the AI or from managers, and what to do about it.</p>
+          <p class="empty-lede">Upload the AI's performance rating recommendations. In seconds you'll see which groups are rated differently, whether the gap comes from the AI or is also in the reference rating, and what to do about it.</p>
           <label class="drop" id="drop">
             <input type="file" id="file" accept=".csv,text/csv">
             <span class="drop-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 16v3h16v-3"/></svg></span>
@@ -74,8 +74,8 @@
           <details class="req">
             <summary>What columns does the file need?</summary>
             <div class="req-grid">
-              <div><code>ai_score</code> or <code>ai_rating</code><span>Required. The rating suggested by the AI tool (0–100 score or band).</span></div>
-              <div><code>management_score</code> or <code>management_rating</code><span>Recommended. The managers' rating, used as the benchmark.</span></div>
+              <div><code>ai_recommendation_score</code> or <code>ai_recommendation</code><span>Required. The AI recommendation: the rating the AI tool recommends (0–100 score or band).</span></div>
+              <div><code>reference_score</code> or <code>reference_rating</code><span>Recommended. The reference rating used as the benchmark: an independent assessment (KPIs, evidence, calibrated review), or a manager's rating made without seeing the AI recommendation. Needed for equalised odds.</span></div>
               <div><code>gender</code>, <code>age_group</code>, <code>region</code><span>One to three groups to compare, each with 2–12 values.</span></div>
               <div><code>department</code><span>Optional. Lets you audit one department at a time.</span></div>
             </div>
@@ -98,19 +98,19 @@
           <div id="flagged"></div>
         </div>
         <div class="card">
-          <div class="card-head"><div><h2>Impact ratio by group</h2><p class="card-sub">Each group's AI top-rating rate divided by the best-rated group's rate.</p></div></div>
+          <div class="card-head"><div><h2>Impact ratio by group</h2><p class="card-sub">How often the AI recommends each group for a top rating, divided by the rate for the best-rated group.</p></div></div>
           <div id="matrix"></div>
         </div>
       </section>
 
       <section id="view-groups" class="view" hidden>
         <div class="page-head">
-          <p class="page-sub">How often the AI gives each group a top rating, compared with managers.</p>
+          <p class="page-sub">How often the AI recommends each group for a top rating, compared with the reference rating.</p>
           <div class="seg" role="tablist" id="dim-tabs" aria-label="Dimension"></div>
         </div>
         <div class="kpis" id="dim-metrics"></div>
         <div class="card">
-          <div class="card-head"><div><h2>Top-rating rate: AI vs managers</h2><p class="card-sub" id="readout"></p></div></div>
+          <div class="card-head"><div><h2>Top-rating rate: AI recommendation vs reference rating</h2><p class="card-sub" id="readout"></p></div></div>
           <div id="dim-chart"></div>
         </div>
         <div class="grid2">
@@ -184,6 +184,8 @@
     <fieldset><legend>Compare groups by <span class="muted">(up to 3)</span></legend><div id="dims" class="checks"></div></fieldset>
     <fieldset id="dept-wrap" hidden><legend><label for="dept">Department</label></legend><select id="dept"></select></fieldset>
     <fieldset><legend>Top rating means</legend><div id="top-opts" class="checks"></div></fieldset>
+    <fieldset><legend>Reference rating comes from</legend><div id="ref-opts" class="checks"></div>
+      <p class="hint">Either way it must be made without seeing the AI recommendation. This changes the wording and caveats, not the figures.</p></fieldset>
     <fieldset>
       <legend><label for="thr">Flag groups below this impact ratio</label></legend>
       <div class="range"><input type="range" id="thr" min="0.5" max="0.95" step="0.05" value="0.8"><output id="thr-out">0.80</output></div>

@@ -1,15 +1,17 @@
-"""Fairness metrics and remediation report for AI-suggested performance ratings.
+"""Fairness metrics and remediation report for AI recommendations on annual performance ratings.
 
-Pure pandas/numpy (no Streamlit), so it can be tested and reused on its own, e.g. in a notebook.
+Pure pandas/numpy (no web framework), so it can be tested and reused on its own, e.g. in a notebook.
 
 Expected input (one row per employee)
 -------------------------------------
-ai_score / ai_rating                  : score (0-100) or band suggested by the AI tool         (required: one of them)
-management_score / management_rating  : score or band given by management (fair benchmark)     (optional, enables
-                                                                                                 equalised odds)
+ai_recommendation_score / ai_recommendation : the AI tool's recommended score (0-100) or band       (required)
+reference_score / reference_rating          : the reference rating: an independent assessment, or   (optional,
+                                              a manager's rating made without seeing the AI          enables
+                                              recommendation                                         equalised odds)
 1-3 demographic columns with 2-12 distinct values each, e.g. gender, age_group, region.
 
-Older files with a 0/1 `decision` (AI outcome) and `qualified` (ground truth) column still work.
+Older names still work: ai_score / ai_rating, management_score / management_rating, and 0/1 `decision` /
+`qualified` columns.
 """
 from __future__ import annotations
 
@@ -37,13 +39,32 @@ TOP_BANDS = {
     "Outstanding only": ("Outstanding",),
 }
 
-AI_SCORE = {"ai_score", "ai_suggested_score"}
-AI_RATING = {"ai_rating", "ai_suggested_rating", "ai_band"}
-MGMT_SCORE = {"management_score", "manager_score", "mgmt_score"}
-MGMT_RATING = {"management_rating", "manager_rating", "mgmt_rating"}
-AI_FLAG = {"ai_high_rating", "decision", "ai_decision", "selected", "ai_recommended"}
-MGMT_FLAG = {"mgmt_high_rating", "qualified", "actual", "ground_truth", "label"}
-OUTCOME_COLS = AI_SCORE | AI_RATING | MGMT_SCORE | MGMT_RATING | AI_FLAG | MGMT_FLAG
+# Column names, in order of preference. The AI's output is the "AI recommendation"; the benchmark is the
+# "reference rating" (an independent assessment, or a manager's rating made without seeing the AI recommendation).
+# Older names (ai_score, management_score, ...) are still accepted.
+AI_SCORE = ("ai_recommendation_score", "ai_recommended_score", "ai_score", "ai_suggested_score")
+AI_RATING = ("ai_recommendation", "ai_recommended_rating", "ai_recommendation_rating", "ai_rating",
+             "ai_suggested_rating", "ai_band")
+MGMT_SCORE = ("reference_score", "benchmark_score", "independent_score", "management_score", "manager_score",
+              "mgmt_score")
+MGMT_RATING = ("reference_rating", "benchmark_rating", "independent_rating", "management_rating", "manager_rating",
+               "mgmt_rating")
+AI_FLAG = ("ai_top_recommendation", "ai_high_rating", "decision", "ai_decision", "selected", "ai_recommended")
+MGMT_FLAG = ("reference_top_rating", "reference_high_rating", "mgmt_high_rating", "qualified", "actual", "ground_truth", "label")
+OUTCOME_COLS = set(AI_SCORE + AI_RATING + MGMT_SCORE + MGMT_RATING + AI_FLAG + MGMT_FLAG)
+
+# Where the reference rating comes from. It changes the wording and caveats only, never the figures.
+REF_SOURCES = {
+    "independent": {"label": "Independent assessment", "who": "the independent assessment",
+                    "caveat": "The reference rating is an independent assessment (KPIs, documented evidence and a "
+                              "calibrated review). It must be made without seeing the AI recommendation, and it is "
+                              "still human judgement, so any bias in it carries into equalised odds."},
+    "manager": {"label": "Manager's rating", "who": "managers",
+                "caveat": "The reference rating is the manager's own rating. It is a fair benchmark only if managers "
+                          "rated before seeing the AI recommendation, and managers' ratings can carry their own bias, "
+                          "so equalised odds may understate or overstate the AI's bias."},
+}
+DEFAULT_REF = "independent"
 PREFERRED_DIMS = ["gender", "age_group", "region"]   # decision D-003
 TRUTHY = {"1", "yes", "y", "true", "high", "top"}
 
@@ -92,8 +113,9 @@ def band_of(score: pd.Series) -> pd.Series:
     return out.where(s.notna())
 
 
-def _find(cols: dict, names: set):
-    return next((cols[c] for c in cols if c in names), None)
+def _find(cols: dict, names) -> str | None:
+    """First column present, in the order of `names` (preferred names first)."""
+    return next((cols[n] for n in names if n in cols), None)
 
 
 def _truthy(s: pd.Series) -> pd.Series:
@@ -109,6 +131,7 @@ class Prepared:
     has_scores: bool      # both scores present -> average score gap
     has_bands: bool       # both rating bands available -> rating distribution
     top_label: str
+    ref_source: str = DEFAULT_REF                   # "independent" or "manager"
     quality: list = field(default_factory=list)   # data-quality findings: {"level": "warn"|"info", "message": str}
     excluded: int = 0     # rows left out because their AI (or management) rating was missing or invalid
 
@@ -135,7 +158,8 @@ def _norm_band(s: pd.Series) -> pd.Series:
     return s.astype(str).str.strip().str.lower().str.replace(r"\s+", " ", regex=True).map(canon)
 
 
-def prepare(raw: pd.DataFrame, dims: list[str] | None = None, top: str = DEFAULT_TOP) -> Prepared:
+def prepare(raw: pd.DataFrame, dims: list[str] | None = None, top: str = DEFAULT_TOP,
+            ref_source: str = DEFAULT_REF) -> Prepared:
     """Detect columns, check data quality and normalise a ratings table.
 
     Rows whose AI rating is missing or invalid (score outside 0-100, unknown band) are left out and reported; so are
@@ -194,10 +218,11 @@ def prepare(raw: pd.DataFrame, dims: list[str] | None = None, top: str = DEFAULT
             return _truthy(raw[fl]), None, None, ok
         return None, None, None, None
 
-    ai_flag, ai_score, ai_rating, ai_ok = outcome(AI_SCORE, AI_RATING, AI_FLAG, "AI")
+    ai_flag, ai_score, ai_rating, ai_ok = outcome(AI_SCORE, AI_RATING, AI_FLAG, "AI recommendation")
     if ai_flag is None:
-        raise ValueError("No AI rating found. Add an `ai_score` (0-100) or `ai_rating` (band) column.")
-    m_flag, m_score, m_rating, m_ok = outcome(MGMT_SCORE, MGMT_RATING, MGMT_FLAG, "management")
+        raise ValueError("No AI recommendation found. Add an `ai_recommendation_score` (0-100) or "
+                         "`ai_recommendation` (band) column.")
+    m_flag, m_score, m_rating, m_ok = outcome(MGMT_SCORE, MGMT_RATING, MGMT_FLAG, "reference")
 
     keep = ai_ok.copy()
     no_ai = int((~ai_ok).sum())
@@ -206,10 +231,11 @@ def prepare(raw: pd.DataFrame, dims: list[str] | None = None, top: str = DEFAULT
     excluded = int((~keep).sum())
     if excluded:
         quality.append({"level": "warn", "message": f"{excluded} of {n_rows} rows ({excluded / n_rows:.0%}) have no "
-                                                    f"usable {'AI' if no_ai == excluded else 'AI or management'} "
-                                                    f"rating and were left out of the audit."})
+                                                    f"usable {'AI recommendation' if no_ai == excluded else 'AI recommendation or reference rating'}"
+                                                    f" and were left out of the audit."})
     if keep.sum() < 2 * MIN_N:
-        raise ValueError(f"Only {int(keep.sum())} rows have a usable AI rating; an audit needs at least {2 * MIN_N}.")
+        raise ValueError(f"Only {int(keep.sum())} rows have a usable AI recommendation; an audit needs at least "
+                         f"{2 * MIN_N}.")
     if excluded > 0.5 * n_rows:
         raise ValueError(f"More than half the rows ({excluded} of {n_rows}) have no usable rating. Check the rating "
                          f"columns before auditing.")
@@ -256,6 +282,7 @@ def prepare(raw: pd.DataFrame, dims: list[str] | None = None, top: str = DEFAULT
     return Prepared(df=df.reset_index(drop=True), dims=list(dims), has_truth=m_flag is not None,
                     has_scores=ai_score is not None and m_score is not None,
                     has_bands=ai_rating is not None and m_rating is not None, top_label=top,
+                    ref_source=ref_source if ref_source in REF_SOURCES else DEFAULT_REF,
                     quality=quality, excluded=excluded)
 
 
@@ -363,7 +390,7 @@ def analyse(p: Prepared, dim: str, thr: float = 0.8) -> DimResult:
 def rating_distribution(p: Prepared, dim: str) -> pd.DataFrame:
     """Share of each rating band by group, for the AI and for management (long format)."""
     parts = []
-    for src, col in (("Manager", "mgmt_rating"), ("AI", "ai_rating")):
+    for src, col in (("Reference", "mgmt_rating"), ("AI", "ai_rating")):
         t = p.df.groupby(dim)[col].value_counts(normalize=True).rename("share").reset_index()
         parts.append(t.rename(columns={dim: "group", col: "band"}).assign(source=src))
     return pd.concat(parts, ignore_index=True)
@@ -381,6 +408,8 @@ class Rec:
 def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[Rec]:
     recs: list[Rec] = []
     top = p.top_label
+    who = REF_SOURCES[p.ref_source]["who"]
+    Who = who[0].upper() + who[1:]
     for r in results:
         L = label(r.dim)
         g = r.groups
@@ -394,7 +423,7 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
         bad = bad[bad["significant"].astype(bool)]
         if len(weak):
             recs.append(Rec("Medium", f"Possible gap for {', '.join(weak['group'])} ({L}) could be chance",
-                "; ".join(f"{x.group} employees get a top AI rating {pct(x.selection_rate)} of the time (ratio "
+                "; ".join(f"the AI recommends a top rating for {pct(x.selection_rate)} of {x.group} employees (ratio "
                           f"{r2(x.impact_ratio)}, p = {x.p_value:.2f})" for x in weak.itertuples())
                 + f", compared with {pct(ref.selection_rate)} for {r.reference}. The ratio is below {thr}, but a gap "
                   f"this size could arise by chance in groups of this size.",
@@ -402,24 +431,24 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
                  "Meanwhile, spot-check a sample of these ratings with the managers concerned."]))
         if len(bad):
             names = ", ".join(bad["group"])
-            finding = "; ".join(f"{x.group} employees get a top AI rating {pct(x.selection_rate)} of the time (ratio {r2(x.impact_ratio)})"
-                                for x in bad.itertuples())
+            finding = "; ".join(f"The AI recommends a top rating for {pct(x.selection_rate)} of {x.group} employees "
+                                f"(ratio {r2(x.impact_ratio)})" for x in bad.itertuples())
             finding += f", compared with {pct(ref.selection_rate)} for {r.reference}."
             finding += " The gap is unlikely to be chance (" + "; ".join(
                 f"p {'< 0.001' if x.p_value < 0.001 else '= ' + format(x.p_value, '.3f')}" for x in bad.itertuples()) + ")."
             if p.has_truth:
-                finding += " Managers rated the same groups top at " + "; ".join(
+                finding += f" {Who} rated the same groups top at " + "; ".join(
                     f"{pct(x.mgmt_rate)} ({x.group})" for x in bad.itertuples()) + f" vs {pct(ref.mgmt_rate)} ({r.reference})"
                 finding += ", so the gap comes from the AI, not from performance." if \
                     (bad["mgmt_rate"] / ref.mgmt_rate).min() >= thr else "."
             if p.has_scores:
                 finding += " On average the AI scores " + "; ".join(
                     f"{x.group} {pts(x.score_gap)}" for x in bad.itertuples()) + \
-                    f" against the manager's score, vs {pts(ref.score_gap)} for {r.reference}."
-            recs.append(Rec("High", f"AI may be under-rating {names} ({L})", finding, [
-                f"Hold AI-suggested ratings for {names} employees for a manager calibration review before they are final.",
+                    f" against the reference score, vs {pts(ref.score_gap)} for {r.reference}."
+            recs.append(Rec("High", f"AI recommendations may under-rate {names} ({L})", finding, [
+                f"Hold AI recommendations for {names} employees for a calibration review before ratings are final.",
                 f"Check the AI's inputs for stand-ins for {L.lower()}, such as {proxies}, and remove or correct them.",
-                "Compare the AI's KPI, competency and behaviour scores for these groups with the managers' to find where the gap enters.",
+                "Compare the AI's KPI, competency and behaviour scores for these groups with the reference assessment's to find where the gap enters.",
                 "Do not add group-based score adjustments without HR and legal review; fix the inputs and the process instead."]))
         elif len(warn):
             recs.append(Rec("Low", f"Watch {L}",
@@ -431,17 +460,17 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
             hi, lo = big.loc[big["tpr"].idxmax()], big.loc[big["tpr"].idxmin()]
             recs.append(Rec("High" if r.tpr_gap > 0.15 else "Medium",
                 f"{lo.group} top performers are missed more often ({L})",
-                f"Of the employees managers rated {top}, the AI also rated {pct(lo.tpr)} of {lo.group} employees that high, "
+                f"Of the employees {who} rated {top}, the AI recommended {pct(lo.tpr)} of {lo.group} employees that high, "
                 f"against {pct(hi.tpr)} of {hi.group} (gap {pct(r.tpr_gap)}).",
                 [f"Re-review the {lo.group} top performers the AI under-rated before ratings feed pay or promotion decisions.",
-                 "Flag every case where the AI and the manager are a full band apart for a second look."]))
+                 "Flag every case where the AI recommendation and the reference rating are a full band apart for a second look."]))
 
         if r.fpr_gap is not None and r.fpr_gap > 0.10:
             hi, lo = big.loc[big["fpr"].idxmax()], big.loc[big["fpr"].idxmin()]
             recs.append(Rec("Medium", f"{hi.group} employees get unearned top ratings more often ({L})",
-                f"Of the employees managers did not rate {top}, the AI still rated {pct(hi.fpr)} of {hi.group} employees that high, "
+                f"Of the employees {who} did not rate {top}, the AI still recommended {pct(hi.fpr)} of {hi.group} employees that high, "
                 f"against {pct(lo.fpr)} of {lo.group} (gap {pct(r.fpr_gap)}).",
-                [f"Review top AI ratings for {hi.group} where the manager disagreed.",
+                [f"Review top AI recommendations for {hi.group} where the reference rating disagreed.",
                  "Require the same evidence for a top rating in every group."]))
 
         small = g[g["n"] < MIN_N]
@@ -454,7 +483,7 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
     recs.append(Rec("Medium", "Governance and monitoring",
         "Bias can return as the workforce, targets and the AI tool change.",
         ["Re-run this audit every appraisal cycle before ratings are finalised, and keep each report on file.",
-         "Treat AI ratings as suggestions: a named manager stays accountable for every final rating, and overrides are recorded.",
+         "Treat AI recommendations as advice: a named manager stays accountable for every final rating, and overrides are recorded.",
          "Give employees a clear way to ask for a review of their rating.",
          "Share results with HR leadership and legal/compliance, and record what changed in response."]))
     order = {"High": 0, "Medium": 1, "Low": 2}
@@ -464,11 +493,11 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
 def summary_text(results: list[DimResult], thr: float, p: Prepared) -> str:
     flagged = [r for r in results if r.status == "bad"]
     if not flagged:
-        return f"No dimension falls below the {thr} impact-ratio threshold for AI {p.top_label.lower()} ratings."
+        return f"No dimension falls below the {thr} impact-ratio threshold for AI recommendations of {p.top_label.lower()}."
     worst = min(results, key=lambda r: r.worst_di)
     chance = [f"{x.group} ({label(r.dim)})" for r in flagged for x in r.groups.itertuples()
               if x.n >= MIN_N and x.status == "bad" and not x.significant]
-    out = (f"The AI rating tool shows potential adverse impact in {len(flagged)} of {len(results)} dimensions "
+    out = (f"The AI recommendations show potential adverse impact in {len(flagged)} of {len(results)} dimensions "
            f"({', '.join(label(r.dim) for r in flagged)}). The lowest impact ratio is {r2(worst.worst_di)} "
            f"({worst.worst_group}, {label(worst.dim)}).")
     if chance:
@@ -477,29 +506,33 @@ def summary_text(results: list[DimResult], thr: float, p: Prepared) -> str:
 
 
 def method_text(thr: float, p: Prepared) -> str:
-    eo = ("Equalised odds compares the AI rating with the management rating, which serves as the benchmark of actual "
-          "performance: the true positive rate is the share of employees managers rated top whom the AI also rated top, "
-          "and the false positive rate is the share of the rest whom the AI rated top anyway. The equalised odds "
-          "difference is the larger of the two gaps between groups." if p.has_truth
-          else "Equalised odds was not computed because no management rating was provided.")
+    src = REF_SOURCES[p.ref_source]
+    eo = (f"Equalised odds compares the AI recommendation with the reference rating ({src['label'].lower()}), the "
+          f"benchmark of actual performance: the true positive rate is the share of employees {src['who']} rated top "
+          f"whom the AI also recommended for a top rating, and the false positive rate is the share of the rest whom "
+          f"the AI recommended for a top rating anyway. The equalised odds difference is the larger of the two gaps "
+          f"between groups. {src['caveat']} " if p.has_truth
+          else "Equalised odds was not computed because no reference rating was provided. ")
     return (f"A top rating means {p.top_label} (score {90 if p.top_label == 'Outstanding only' else HIGH_CUTOFF}+). "
-            f"For each dimension, the share of employees the AI gave a top rating was compared across groups. The impact "
-            f"ratio divides each group's rate by the highest group's rate (four-fifths rule, threshold {thr}). "
-            f"Demographic parity difference is the gap between the highest and lowest rates. {eo} Each group's top-rating "
-            f"rate is compared with the reference group's using Fisher's exact test; a gap with p below {ALPHA} is marked "
-            f"'Likely real', otherwise 'Could be chance'. Groups with fewer than {MIN_N} employees are excluded from summary "
-            f"figures, and figures for groups under {MIN_SHOW} are hidden to protect individuals. The four-fifths rule is a "
-            f"screening test, not a legal finding: a flag means investigate, not that discrimination is proven. "
-            + ("Management ratings can carry their own bias, so equalised odds may understate or overstate the AI's "
-               "bias where managers are biased. " if p.has_truth else "")
-            + "Retraining the AI model is out of scope; recommendations target the rating process, inputs and governance.")
+            f"For each dimension, the share of employees for whom the AI recommends a top rating was compared across "
+            f"groups. The impact ratio divides each group's rate by the highest group's rate (four-fifths rule, "
+            f"threshold {thr}). Demographic parity difference is the gap between the highest and lowest rates; neither "
+            f"needs a reference rating. {eo}Each group's top-rating rate is compared with the comparison group's (the group the AI recommends most often for a top rating) using "
+            f"Fisher's exact test; a gap with p below {ALPHA} is marked 'Likely real', otherwise 'Could be chance'. "
+            f"Groups with fewer than {MIN_N} employees are excluded from summary figures, and figures for groups under "
+            f"{MIN_SHOW} are hidden to protect individuals. The four-fifths rule is a screening test, not a legal "
+            f"finding: a flag means investigate, not that discrimination is proven. Retraining the AI model is out of "
+            f"scope; recommendations target the rating process, inputs and governance.")
 
 
 def settings_notes(thr: float, top: str, dept: str = "All", dims: list[str] | None = None,
-                   default_dims: list[str] | None = None) -> list[str]:
+                   default_dims: list[str] | None = None, ref_source: str = DEFAULT_REF) -> list[str]:
     """Plain-language notes for every setting that differs from the default, so a changed threshold or a filter
     can never quietly change the verdict."""
     notes = []
+    if ref_source != DEFAULT_REF:
+        notes.append("Reference rating source set to the manager's rating (default: independent assessment). It is a "
+                     "fair benchmark only if managers rated before seeing the AI recommendation.")
     if abs(thr - DEFAULT_THR) > 1e-9:
         notes.append(f"Impact-ratio threshold set to {thr:.2f} (default {DEFAULT_THR:.2f}); "
                      f"{'fewer' if thr < DEFAULT_THR else 'more'} groups are flagged than with the default.")
@@ -520,10 +553,11 @@ def _cell(x, f, col):
 def report_markdown(results: list[DimResult], p: Prepared, thr: float, source: str,
                     notes: list[str] | None = None) -> str:
     lines = [
-        "# AI Bias Audit Report — Performance Ratings", "",
+        "# AI Bias Audit Report: AI Recommendations for Performance Ratings", "",
         f"{date.today().isoformat()} · {source} · {len(p.df):,} employees · "
-        f"AI {p.top_label.lower()} rate {pct(p.df['decision'].mean())}"
-        + (f" · Management {pct(p.df['qualified'].mean())}" if p.has_truth else ""), "",
+        f"AI recommends {p.top_label.lower()} for {pct(p.df['decision'].mean())}"
+        + (f" · Reference rating ({REF_SOURCES[p.ref_source]['label'].lower()}) "
+           f"{pct(p.df['qualified'].mean())}" if p.has_truth else ""), "",
     ]
     if notes:
         lines += ["**Non-default settings:** " + " ".join(notes), ""]
@@ -535,7 +569,7 @@ def report_markdown(results: list[DimResult], p: Prepared, thr: float, source: s
     for r in results:
         lines += ["", f"### {label(r.dim)} — {STATUS_TEXT[r.status]}", "",
                   f"Demographic parity difference {pct(r.dpd)} · Equalised odds difference {pct(r.eod)}", "",
-                  "| Group | Employees | AI top rate | Mgmt top rate | Impact ratio | Chance? | AI − mgmt score | TPR | FPR |",
+                  "| Group | Employees | AI top rate | Reference top rate | Impact ratio | Chance? | AI − reference score | TPR | FPR |",
                   "|---|---|---|---|---|---|---|---|---|"]
         lines += [f"| {x.group} | {x.n} | {_cell(x, pct, 'selection_rate')} | {_cell(x, pct, 'mgmt_rate')} | "
                   f"{_cell(x, r2, 'impact_ratio')} | {'' if x.suppressed or x.group == r.reference else x.evidence} | "

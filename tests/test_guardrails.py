@@ -57,11 +57,11 @@ def test_small_gap_below_threshold_is_reported_as_possible_chance():
 # --------------------------------------------------------------------------- 2. data quality
 def test_invalid_scores_and_bands_are_excluded_and_reported():
     df = pd.read_csv(SAMPLE)
-    df["ai_score"] = df["ai_score"].astype(object)
-    df.loc[:4, "ai_score"] = 150                  # out of range
-    df.loc[5:6, "ai_score"] = "abc"               # not a number
-    df.loc[:9, "ai_rating"] = np.nan              # band falls back to score -> rows 0-6 have no usable AI rating
-    df.loc[10:11, "ai_rating"] = "Superstar"      # unknown band
+    df["ai_recommendation_score"] = df["ai_recommendation_score"].astype(object)
+    df.loc[:4, "ai_recommendation_score"] = 150                  # out of range
+    df.loc[5:6, "ai_recommendation_score"] = "abc"               # not a number
+    df.loc[:9, "ai_recommendation"] = np.nan              # band falls back to score -> rows 0-6 have no usable AI rating
+    df.loc[10:11, "ai_recommendation"] = "Superstar"      # unknown band
     df.loc[20:79, "gender"] = np.nan              # 6% missing
     status, d = call({"csv": sample_csv(df)})
     assert status == 200
@@ -75,14 +75,14 @@ def test_invalid_scores_and_bands_are_excluded_and_reported():
 
 def test_band_score_mismatch_is_flagged():
     df = pd.read_csv(SAMPLE)
-    df.loc[:2, "ai_rating"] = "Unsatisfactory"
+    df.loc[:2, "ai_recommendation"] = "Unsatisfactory"
     _, d = call({"csv": sample_csv(df)})
     assert any("do not match" in q["message"] for q in d["quality"])
 
 
 def test_mostly_unusable_file_is_blocked():
-    df = pd.read_csv(SAMPLE).drop(columns=["ai_rating"])
-    df.loc[:600, "ai_score"] = None
+    df = pd.read_csv(SAMPLE).drop(columns=["ai_recommendation"])
+    df.loc[:600, "ai_recommendation_score"] = None
     status, d = call({"csv": sample_csv(df)})
     assert status == 400 and "half the rows" in d["error"]
 
@@ -169,7 +169,7 @@ def test_verdicts_are_worded_as_signals():
     assert "Potential adverse impact" in {x["status_text"] for x in d["dims"]}
     assert "not proof of discrimination" in d["summary"]
     assert "screening test, not a legal finding" in d["method"]
-    assert "Management ratings can carry their own bias" in d["method"]
+    assert "must be made without seeing the AI recommendation" in d["method"]
     assert "Adverse impact" not in d["report_md"].replace("Potential adverse impact", "")
 
 
@@ -178,4 +178,36 @@ def test_llm_prompts_carry_the_guardrails():
     assert "could be chance" in llm_report.CHAT_PROMPT
     _, d = call({})
     g = d["payload"]["dimensions"][0]["groups"][1]
-    assert g["gap_vs_reference"] in ("Likely real", "Could be chance") and "p_value" in g
+    assert g["gap_vs_comparison_group"] in ("Likely real", "Could be chance") and "p_value" in g
+
+
+
+# --------------------------------------------------------------------------- naming: AI recommendation vs reference rating
+def test_new_column_names_are_preferred_and_old_ones_still_work():
+    rows = "".join(f"{g},{a},{r}\n" for g, a, r in [("M", 85, 84), ("F", 70, 86)] * 40)
+    new = "gender,ai_recommendation_score,reference_score\n" + rows
+    old = "gender,ai_score,management_score\n" + rows
+    _, a = call({"csv": new})
+    _, b = call({"csv": old})
+    assert a["dims"][0]["groups"] == b["dims"][0]["groups"] and a["has_truth"]
+
+
+def test_reference_source_changes_wording_not_figures():
+    _, ind = call({})
+    _, man = call({"ref_source": "manager"})
+    assert ind["dims"] == man["dims"]
+    assert "independent assessment" in ind["method"] and "manager's own rating" in man["method"]
+    assert any("manager's rating" in n for n in man["settings_notes"]) and ind["settings_notes"] == []
+    assert ind["payload"]["reference_source"] == "Independent assessment"
+    assert man["payload"]["reference_source"] == "Manager's rating"
+    assert "Managers rated the same groups top" in man["report_md"]
+    assert "The independent assessment rated the same groups top" in ind["report_md"]
+    status, d = call({"ref_source": "astrology"})
+    assert status == 400
+
+
+def test_wording_uses_ai_recommendation():
+    _, d = call({})
+    assert "AI recommendation" in d["method"] and "AI recommendations show potential adverse impact" in d["summary"]
+    assert "ai_recommendation_top_rate" in d["payload"]["dimensions"][0]["groups"][0]
+    assert "manager_top_rating_rate" not in json.dumps(d["payload"])

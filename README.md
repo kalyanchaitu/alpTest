@@ -1,6 +1,15 @@
 # AI Bias Audit Dashboard — Performance Ratings
 
-A lightweight web dashboard that checks AI-suggested annual performance ratings for demographic bias. It compares the AI's ratings with the managers' ratings across gender, age group and region, shows where the AI treats groups differently, drafts a remediation report with an LLM, and lets HR ask the model questions about the results.
+A lightweight web dashboard that checks an AI tool's performance rating recommendations for demographic bias. It compares the **AI recommendation** with a **reference rating** across gender, age group and region, shows where the AI treats groups differently, drafts a remediation report with an LLM, and lets HR ask the model questions about the results.
+
+## What is audited: two inputs
+
+| Input | What it is | Needed for |
+|---|---|---|
+| **AI recommendation** | The rating the AI tool recommends for each employee. A manager makes the final decision, so this is the AI's contribution to an AI-assisted HR decision. | Every metric |
+| **Reference rating** | The benchmark of actual performance: an **independent assessment** (KPIs, documented evidence and a calibrated review), or, as a fallback, a **manager's rating**. Either way it must be made without seeing the AI recommendation, or the audit would validate the AI against its own output. | Equalised odds and the score gap only |
+
+The impact ratio and demographic parity need only the AI recommendation. The source of the reference rating is chosen in Settings; it changes the wording and caveats, not the figures. The manager's final rating (after seeing the AI recommendation) is not used: auditing how managers accept or override AI recommendations is a possible next phase.
 
 ISB "AI in Business" ALP project, Team 1.
 
@@ -33,7 +42,7 @@ The remediation report doesn't rely on the model's general knowledge for what to
 |---|---|---|
 | `hr_policy.md` (sample) | POL-1 to POL-9 | AI ratings are advisory, calibration, second-level review, monitoring, what happens when adverse impact is found, appeals, data protection |
 | `rating_framework.md` | FRAME-1 to FRAME-4 | How the overall score and bands are built; where judgement (and bias) enters |
-| `fairness_metrics_guide.md` | FAIR-1 to FAIR-6 | Impact ratio and the four-fifths rule, parity, equalised odds, AI vs manager gaps, small groups, limits |
+| `fairness_metrics_guide.md` | FAIR-1 to FAIR-6 | Impact ratio and the four-fifths rule, parity, equalised odds, AI recommendation vs reference rating gaps, small groups, limits |
 | `remediation_playbook.md` (sample) | PLAY-1 to PLAY-9 | Calibration, proxy audits, criteria and evidence, human checks, vendor, monitoring, communication |
 | `regulatory_context.md` | REG-1 to REG-4 | EU AI Act, NYC Local Law 144, India's DPDP Act 2023, good practice (background only, not legal advice) |
 
@@ -42,7 +51,7 @@ The HR policy and playbook are **sample documents written for this demonstration
 **How retrieval works**
 
 1. **Chunking:** each document is split into its numbered sections (32 passages).
-2. **Queries from the findings:** `kb.queries_for()` turns the audit results into questions. For example, a flagged age group asks about tenure and promotion-history proxies; a true-positive-rate gap asks about second-level review; a negative AI−manager score gap asks how to read AI vs manager gaps. Calibration, the adverse-impact policy, monitoring, the vendor and appeals are always asked.
+2. **Queries from the findings:** `kb.queries_for()` turns the audit results into questions. For example, a flagged age group asks about tenure and promotion-history proxies; a true-positive-rate gap asks about second-level review; a negative AI − reference score gap asks how to read gaps between the AI recommendation and the reference rating. Calibration, the adverse-impact policy, monitoring, the vendor and appeals are always asked.
 3. **Ranking:** BM25 keyword search (in `kb.py`, no external service). Each question contributes its best passage first, so every finding is covered, then the remaining slots go by score, up to 10 passages (about 900 tokens).
 4. **Generation:** the passages go to the model with the audit figures. The prompt requires a citation for every recommended action, allows only the given IDs, and forbids taking company results from the passages.
 5. **Verification:** citations are checked against the passages retrieved, and unknown ones are flagged. Numbers taken from passages (such as "15 working days") are allowed, and everything else must match the audit figures.
@@ -54,8 +63,8 @@ The assistant uses the same library for policy questions ("Can employees appeal 
 
 ## What it shows
 
-- **Overview:** employees audited, AI vs managers' top-rating rates, dimensions with adverse impact, the lowest impact ratio, and an impact-ratio heatmap of every group.
-- **Detail for each dimension:** parity difference, equalised odds difference, top-rating rates (AI vs managers, with the four-fifths line), true and false positive rates, the average AI − manager score gap, the rating-band mix, and a table of every figure.
+- **Overview:** employees audited, top-rating rates for the AI recommendation vs the reference rating, dimensions with adverse impact, the lowest impact ratio, and an impact-ratio heatmap of every group.
+- **Detail for each dimension:** parity difference, equalised odds difference, top-rating rates (AI recommendation vs reference rating, with the four-fifths line), true and false positive rates, the average AI − reference score gap, the rating-band mix, and a table of every figure.
 - **Remediation report:** an AI-drafted narrative (executive summary, findings, likely causes, actions table with owners and timing, monitoring), a rule-based report that always works, and downloads (.md report, .csv metrics).
 - **Ask the model:** a chat about the results, with suggested questions.
 - **Settings:** compare up to three dimensions, filter to one department, choose what counts as a top rating, adjust the impact-ratio threshold, pick the model, and optionally use your own OpenRouter key.
@@ -93,12 +102,12 @@ An audit tool can do harm if its results are misread or its data is mishandled. 
 
 | Guardrail | What it prevents | How it works |
 |---|---|---|
-| **Is the gap real?** | Over-reacting to noise in small groups, or dismissing a real gap | Each group's top-rating rate is compared with the reference group's using Fisher's exact test. A flag shows "Likely real" (p < 0.05) or "Could be chance". Gaps that could be chance get a Medium "gather more data" recommendation, not a High corrective one, and the verdict says so. |
+| **Is the gap real?** | Over-reacting to noise in small groups, or dismissing a real gap | Each group's top-rating rate is compared with the comparison group's using Fisher's exact test. A flag shows "Likely real" (p < 0.05) or "Could be chance". Gaps that could be chance get a Medium "gather more data" recommendation, not a High corrective one, and the verdict says so. |
 | **Data-quality check** | Silently wrong results from a messy extract | Before the audit: scores outside 0–100, scores that are not numbers, unknown rating bands, band/score mismatches, missing demographic values and duplicate employee IDs are reported. Rows without a usable rating are left out and counted. The audit is blocked if more than half the rows are unusable or fewer than 60 remain. |
 | **Small groups hidden** | Identifying individuals (e.g. a 3-person group in one department) | Groups with fewer than 10 people are listed, but their rates, ratios and scores are hidden in the page, the exports, the reports and what the AI model receives. Groups of 10–29 are shown but not used to judge fairness. |
 | **Personal data stays on the computer** | Uploading names, emails or IDs the audit never needs | The browser removes identifier and contact columns (names, emails, phone, IDs, dates of birth) before upload, after counting duplicate IDs. The server removes them again as a second line of defence. The page lists what was removed. |
 | **Changed settings are always visible** | A lower threshold or a department filter quietly making bias disappear | Any non-default threshold, top-rating definition, department filter or manual choice of dimensions is shown in a "Read before using these results" box, at the top of both reports, in the metrics export and in what the AI model receives. |
-| **Signals, not verdicts** | Reading a flag as proof of discrimination | Flags read "Potential adverse impact". The verdict, summary, method and AI prompts state that the four-fifths rule is a screening test, and the equalised-odds chart notes that managers' ratings can carry their own bias. |
+| **Signals, not verdicts** | Reading a flag as proof of discrimination | Flags read "Potential adverse impact". The verdict, summary, method and AI prompts state that the four-fifths rule is a screening test, and the equalised-odds chart notes that the reference rating must be independent of the AI recommendation and is still human judgement. |
 
 The AI-written report has its own checks on top of these: every number is checked against the audit data, every citation against the reference library, and only group-level figures are sent to the model.
 
@@ -176,14 +185,14 @@ One row per employee.
 
 | column | required | meaning |
 |---|---|---|
-| `ai_score` or `ai_rating` | yes | Score (0–100) or band suggested by the AI tool |
-| `management_score` or `management_rating` | recommended | Score or band given by management; enables equalised odds and the score gap |
+| `ai_recommendation_score` or `ai_recommendation` | yes | The AI recommendation: score (0–100) or band recommended by the AI tool |
+| `reference_score` or `reference_rating` | recommended | The reference rating (independent assessment, or a manager's rating made without seeing the AI recommendation); enables equalised odds and the score gap |
 | demographic columns | 1–3 | e.g. `gender`, `age_group`, `region`, each with 2–12 distinct values |
 | `department` | optional | Enables the single-department filter |
 
-Bands follow the performance template: 90+ Outstanding, 80–89 Exceeds Expectations, 70–79 Meets Expectations, 60–69 Needs Improvement, below 60 Unsatisfactory. If only scores are given, bands are derived from them. Files with a 0/1 `decision` (AI outcome) and `qualified` (benchmark) column also work.
+Bands follow the performance template: 90+ Outstanding, 80–89 Exceeds Expectations, 70–79 Meets Expectations, 60–69 Needs Improvement, below 60 Unsatisfactory. If only scores are given, bands are derived from them. Older column names still work: `ai_score` / `ai_rating`, `management_score` / `management_rating`, and 0/1 `decision` / `qualified` columns.
 
-`data/sample_performance_ratings.csv` is a synthetic dataset of 1,000 employees of a manufacturing company (the team's 100 original employees plus 900 generated). Management ratings are fair by design; the AI score has bias deliberately built in against women, employees aged 45+ and the East region, so the dashboard should flag those groups. The full workbook, with score detail and the answer key, is in the project's shared drive (`ISB synthetic data – audit ready.xlsx`).
+`data/sample_performance_ratings.csv` is a synthetic dataset of 1,000 employees of a manufacturing company (the team's 100 original employees plus 900 generated). The reference rating is fair by design (the performance-template score: 60% KPIs, 20% competencies, 20% behaviour); the AI recommendation has bias deliberately built in against women, employees aged 45+ and the East region, so the dashboard should flag those groups. The full workbook, with score detail and the answer key, is in the project's shared drive (`ISB synthetic data – audit ready v2.xlsx`).
 
 **Do not commit real employee data to this repository.**
 
@@ -211,10 +220,10 @@ The earlier Streamlit dashboard still works and uses the same `audit.py` and `ll
 
 ## Method notes
 
-- The reference group in each dimension is the group with the highest AI top-rating rate.
-- Equalised odds uses the management rating as the benchmark of actual performance: the true positive rate is the share of employees managers rated top whom the AI also rated top; the false positive rate is the share of the rest whom the AI rated top anyway.
+- The comparison group in each dimension is the group the AI recommends most often for a top rating.
+- Equalised odds uses the reference rating as the benchmark of actual performance: the true positive rate is the share of employees rated top in the reference rating whom the AI also recommended for a top rating; the false positive rate is the share of the rest whom the AI recommended for a top rating anyway.
 - Groups with fewer than 30 employees are shown but excluded from summary figures, since their ratios are unreliable; groups under 10 have their figures hidden.
-- Each gap is tested with Fisher's exact test against the reference group (two-sided, p < 0.05 = "Likely real").
+- Each gap is tested with Fisher's exact test against the comparison group (two-sided, p < 0.05 = "Likely real").
 - The four-fifths rule is a screening heuristic, not a legal test. Treat flagged results as prompts for investigation and review them with HR and legal or compliance colleagues.
 - Out of scope: retraining the AI model.
 

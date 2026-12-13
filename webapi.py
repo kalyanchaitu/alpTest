@@ -113,6 +113,9 @@ def run_audit(body: dict) -> dict:
         raw = read_sample()
         source = SAMPLE_NAME
 
+    ref_source = body.get("ref_source") or audit.DEFAULT_REF
+    if ref_source not in audit.REF_SOURCES:
+        raise ApiError(f"Unknown reference source: {ref_source}")
     top = body.get("top") or "Exceeds or Outstanding"
     if top not in audit.TOP_BANDS:
         raise ApiError(f"Unknown top-rating option: {top}")
@@ -141,7 +144,7 @@ def run_audit(body: dict) -> dict:
         dims = [c for c in candidates if c != dept_col][:3] or None
     default_dims = [c for c in candidates if c != (dept_col if dept != "All" else None)][:3]
     try:
-        p = audit.prepare(raw, dims, top)
+        p = audit.prepare(raw, dims, top, ref_source)
     except ValueError as e:
         raise ApiError(str(e))
 
@@ -158,7 +161,7 @@ def run_audit(body: dict) -> dict:
     removed = [str(c)[:60] for c in (checks.get("removed_columns") or [])][:30]
     removed += [c for c in raw.columns if audit.is_personal(c) and c not in removed]   # e.g. the sample's IDs
 
-    notes = audit.settings_notes(thr, top, dept, p.dims, default_dims)
+    notes = audit.settings_notes(thr, top, dept, p.dims, default_dims, ref_source)
     results = [audit.analyse(p, d, thr) for d in p.dims]
     recs = audit.recommendations(results, thr, p)
     payload = llm_report.build_payload(results, p, thr, source, notes)
@@ -199,8 +202,10 @@ def run_audit(body: dict) -> dict:
     return clean({
         "source": source,
         "employees": len(p.df),
-        "settings": {"dims": p.dims, "top": top, "thr": thr, "dept": dept},
-        "defaults": {"dims": default_dims, "top": audit.DEFAULT_TOP, "thr": audit.DEFAULT_THR, "dept": "All"},
+        "settings": {"dims": p.dims, "top": top, "thr": thr, "dept": dept, "ref_source": ref_source},
+        "defaults": {"dims": default_dims, "top": audit.DEFAULT_TOP, "thr": audit.DEFAULT_THR, "dept": "All",
+                     "ref_source": audit.DEFAULT_REF},
+        "ref_sources": {k: v["label"] for k, v in audit.REF_SOURCES.items()},
         "settings_notes": notes,
         "quality": p.quality,
         "excluded_rows": p.excluded,

@@ -35,8 +35,9 @@ DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning:free"
 TIMEOUT_S = 90
 
 SYSTEM_PROMPT = """You are an HR analytics and AI-fairness specialist writing an audit report for HR leadership \
-of a manufacturing company. The company uses an AI tool that suggests annual performance ratings. \
-Management ratings are the benchmark of actual performance.
+of a manufacturing company. The company uses an AI tool that recommends annual performance ratings (the "AI \
+recommendation"); a manager makes the final decision. The "reference rating" is the benchmark of actual performance; \
+its source is given in the data as reference_source.
 
 You receive group-level fairness metrics that have already been calculated, plus rule-based findings. \
 Write a clear, practical remediation report in Markdown for non-technical HR readers.
@@ -45,9 +46,11 @@ Rules:
 - Use ONLY the numbers in the data provided. Do not calculate new statistics, estimate, or invent figures.
 - When you cite a number, copy it exactly as written in the data (e.g. "36.6%", "0.75", "-3.3 pts").
 - Name the groups exactly as they appear in the data.
+- Call the AI's output the "AI recommendation" and the benchmark the "reference rating" (say once what it is, using
+  reference_source). Do not call the AI's output a decision.
 - Describe possible causes as hypotheses to investigate, not as facts.
 - Do not recommend adjusting scores by demographic group; recommend fixing inputs, process and oversight.
-- Groups marked as low sample must not be treated as conclusive. Where gap_vs_reference is "Could be chance", say the
+- Groups marked as low sample must not be treated as conclusive. Where gap_vs_comparison_group is "Could be chance", say the
   gap may be chance and recommend gathering more data rather than corrective action.
 - A flag is a screening signal, not proof of discrimination: say "potential adverse impact" and recommend investigation.
 - If non_default_settings or data_quality lists anything, mention it in the executive summary.
@@ -99,19 +102,19 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
                                "figures": "hidden to protect individuals"})
                 continue
             row = {"group": str(g.group), "employees": int(g.n), "low_sample": bool(g.n < MIN_N),
-                   "ai_top_rating_rate": audit.pct(g.selection_rate), "impact_ratio": audit.r2(g.impact_ratio),
+                   "ai_recommendation_top_rate": audit.pct(g.selection_rate), "impact_ratio": audit.r2(g.impact_ratio),
                    "status": STATUS_TEXT[g.status]}
             if g.group != r.reference:
-                row.update(gap_vs_reference=g.evidence,
+                row.update(gap_vs_comparison_group=g.evidence,
                            p_value="< 0.001" if g.p_value < 0.001 else f"{g.p_value:.3f}")
             if p.has_truth:
-                row.update(manager_top_rating_rate=audit.pct(g.mgmt_rate),
+                row.update(reference_top_rate=audit.pct(g.mgmt_rate),
                            true_positive_rate=audit.pct(g.tpr), false_positive_rate=audit.pct(g.fpr))
             if p.has_scores:
-                row.update(avg_ai_score=f"{g.ai_avg:.1f}", avg_manager_score=f"{g.mgmt_avg:.1f}",
-                           ai_minus_manager_score=audit.pts(g.score_gap))
+                row.update(avg_ai_recommendation_score=f"{g.ai_avg:.1f}", avg_reference_score=f"{g.mgmt_avg:.1f}",
+                           ai_minus_reference_score=audit.pts(g.score_gap))
             groups.append(row)
-        dims.append({"dimension": label(r.dim), "status": STATUS_TEXT[r.status], "reference_group": r.reference,
+        dims.append({"dimension": label(r.dim), "status": STATUS_TEXT[r.status], "comparison_group": r.reference,
                      "parity_difference": audit.pct(r.dpd), "equalised_odds_difference": audit.pct(r.eod),
                      "groups": groups})
     return {
@@ -120,8 +123,9 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
         "top_rating_definition": p.top_label,
         "impact_ratio_threshold": f"{thr:.2f}",
         "minimum_group_size": MIN_N,
-        "ai_top_rating_rate_overall": audit.pct(p.df["decision"].mean()),
-        "manager_top_rating_rate_overall": audit.pct(p.df["qualified"].mean()) if p.has_truth else None,
+        "reference_source": audit.REF_SOURCES[p.ref_source]["label"] if p.has_truth else "none provided",
+        "ai_recommendation_top_rate_overall": audit.pct(p.df["decision"].mean()),
+        "reference_top_rate_overall": audit.pct(p.df["qualified"].mean()) if p.has_truth else None,
         "summary": audit.summary_text(results, thr, p),
         "non_default_settings": notes or [],
         "data_quality": [q["message"] for q in p.quality],
@@ -132,8 +136,9 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
 
 
 CHAT_PROMPT = """You are an HR analytics and AI-fairness specialist helping an HR team understand a bias audit of \
-an AI tool that suggests annual performance ratings at a manufacturing company. Management ratings are the \
-benchmark of actual performance. The audit results (group-level metrics only, already calculated) are below.
+an AI tool that recommends annual performance ratings at a manufacturing company (the "AI recommendation"; a manager \
+makes the final decision). The "reference rating" is the benchmark of actual performance; its source is given as \
+reference_source. The audit results (group-level metrics only, already calculated) are below.
 
 Rules:
 - Answer the user's question directly and briefly (usually under 200 words), in plain language for HR readers.
