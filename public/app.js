@@ -78,6 +78,10 @@ function route() {
   $("#go-report").hidden = state.view === "report";
   $("#source-card").hidden = !state.loaded;
   $("#top-title").textContent = state.loaded ? TITLES[state.view] : "New audit";
+  $("#top-crumb").textContent = state.loaded ? datasetName() : "";
+  $("#top-crumb").hidden = !state.loaded;
+  $("#nav-hint").hidden = state.loaded;
+  $(".top").hidden = !state.loaded;
   document.title = state.loaded ? `${TITLES[state.view]} · Rating Fairness Audit` : "Rating Fairness Audit";
 }
 function go(view) { if (location.hash !== "#" + view) location.hash = view; else route(); window.scrollTo(0, 0); }
@@ -911,6 +915,7 @@ function bind() {
   $$("[data-theme-set]").forEach((b) => b.setAttribute("aria-checked", b.dataset.themeSet === cur));
   // command palette
   $("#open-cmd").addEventListener("click", openCmd);
+  $("#new-audit").addEventListener("click", () => { if (state.loaded) resetToUpload(); go("overview"); setTimeout(() => { const d = $("#drop"); if (d) d.scrollIntoView({ behavior: "smooth", block: "center" }); }, 60); });
   $("#cmd-input").addEventListener("input", () => { cmdSel = 0; renderCmd(); });
   $("#cmd-input").addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); cmdSel = (cmdSel + (e.key === "ArrowDown" ? 1 : cmdItems.length - 1)) % Math.max(1, cmdItems.length); renderCmd(); $(`#cmd-list [data-i="${cmdSel}"]`)?.scrollIntoView({ block: "nearest" }); }
