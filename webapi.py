@@ -225,7 +225,9 @@ def run_audit(body: dict) -> dict:
         "dims": dims_out,
         "summary": audit.summary_text(results, thr, p),
         "method": audit.method_text(thr, p),
-        "recommendations": [{"priority": x.priority, "title": x.title, "finding": x.finding, "actions": x.actions}
+        "follow_up_date": audit.follow_up_date(),
+        "recommendations": [{"priority": x.priority, "title": x.title, "finding": x.finding, "actions": x.actions,
+                             "evidence": x.evidence, "owner": x.owner, "when": x.when, "success": x.success}
                             for x in recs],
         "report_md": audit.report_markdown(results, p, thr, source, notes),
         "metrics_csv": metrics_csv,

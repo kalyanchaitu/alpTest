@@ -61,14 +61,21 @@ Use exactly these sections:
 ## Executive summary
 (3-4 sentences: is the AI rating tool fair, which groups are affected, how serious)
 ## Key findings
-(one short paragraph per affected dimension, citing the impact ratio, top-rating rates, equalised odds and score gap)
+(one short paragraph per affected dimension, citing the impact ratio, top-rating rates, equalised odds and score gap,
+ending with a line "Evidence:" that gives the impact ratio against its threshold, the p_value and the group sizes
+(employees), copied from the data)
 ## Likely causes to investigate
 (bullets)
 ## Recommended actions
-(a Markdown table with columns: Priority | Action | Owner | When. Owners are roles such as HR Business Partner, \
-People Analytics, Line managers, AI vendor, Legal/Compliance. When is e.g. "Before ratings are final", "Within 30 days")
+(a Markdown table with columns: Priority | Action | Owner | When | Success criteria. Owners are roles such as HR \
+Business Partner, People Analytics, Line managers, AI vendor, Legal/Compliance. When is e.g. "Before ratings are \
+final", "Within 30 days". Success criteria say how the follow-up audit will show the action worked, e.g. "Impact \
+ratio for Female at least 0.80"; rule_based_findings gives a suggested owner, timing and success criterion for each)
 ## Monitoring and governance
-(bullets, ending with the not-legal-advice note)"""
+(bullets, ending with the not-legal-advice note)
+## Follow-up audit
+(one or two sentences: re-run the audit by follow_up_audit_date, with the same settings, and check each success
+criterion)"""
 
 GROUNDING_RULES = """
 
@@ -134,7 +141,10 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
         "non_default_settings": notes or [],
         "data_quality": [q["message"] for q in p.quality],
         "dimensions": dims,
-        "rule_based_findings": [{"priority": x.priority, "title": x.title, "finding": x.finding}
+        "follow_up_audit_date": audit.follow_up_date(),
+        "rule_based_findings": [{"priority": x.priority, "title": x.title, "finding": x.finding,
+                                 "evidence": x.evidence, "owner": x.owner, "when": x.when,
+                                 "success_criteria": x.success}
                                 for x in audit.recommendations(results, thr, p)],
     }
 

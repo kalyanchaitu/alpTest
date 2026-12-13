@@ -256,7 +256,8 @@ table.data .num { text-align: right; }
 .report-bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 18px 12px 24px; border-bottom: 1px solid var(--border); background: var(--side); flex-wrap: wrap; }
 .report-bar .meta { color: var(--ink-2); font-size: 13px; display: flex; gap: 8px; align-items: center; }
 .report-body { padding: 12px 40px 36px; }
-.doc { line-height: 1.7; max-width: 74ch; font-size: 14.5px; }
+.doc { line-height: 1.7; max-width: 1040px; font-size: 14.5px; }
+.doc p, .doc ul, .doc ol, .doc h2, .doc h3 { max-width: 74ch; }
 .doc h2 { font-size: 17px; margin: 28px 0 8px; }
 .doc h3 { font-size: 15px; margin: 20px 0 6px; }
 .doc h4 { font-size: 14px; margin: 14px 0 4px; }
@@ -541,3 +542,14 @@ details.more > summary { display: flex; align-items: baseline; gap: 12px; paddin
 details.more > summary h2 { margin: 0; font-size: 15px; }
 details.more[open] > summary { margin-bottom: 16px; }
 details.more .card { box-shadow: none; }
+
+/* report: actions table + evidence */
+.tbl-wrap { overflow-x: auto; margin: 8px 0 18px; }
+table.data.actions td, table.data.actions th { white-space: normal; }
+table.data.actions td { vertical-align: top; font-size: 13.5px; line-height: 1.45; }
+table.data.actions td:nth-child(2) { min-width: 200px; }
+table.data.actions td:nth-child(3), table.data.actions td:nth-child(4) { min-width: 120px; }
+.rec .evidence { max-width: 74ch; }
+table.data.actions td:nth-child(5) { min-width: 200px; }
+table.data.actions .badge { margin: 0; }
+.rec .evidence { font-size: 13px; color: var(--ink-2); background: var(--sunken); border-radius: 6px; padding: 6px 10px; }

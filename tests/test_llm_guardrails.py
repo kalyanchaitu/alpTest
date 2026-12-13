@@ -139,11 +139,13 @@ The AI shows potential adverse impact for 45+ (impact ratio 0.65).
 ## Likely causes to investigate
 - Tenure-linked inputs may act as a proxy for age.
 ## Recommended actions
-| Priority | Action | Owner | When |
-|---|---|---|---|
-| High | Hold a calibration review [POL-4] | HR Business Partner | Before ratings are final |
+| Priority | Action | Owner | When | Success criteria |
+|---|---|---|---|---|
+| High | Hold a calibration review [POL-4] | HR Business Partner | Before ratings are final | Impact ratio at least 0.80 |
 ## Monitoring and governance
 - Re-run each cycle. This report is not legal advice.
+## Follow-up audit
+Re-run the audit with the same settings and check each success criterion.
 """
 
 
@@ -223,3 +225,25 @@ def test_a_worse_rewrite_is_not_accepted():
     d = webapi.draft({"payload": payload(), "model": "m"}, {}, caller=fake)
     assert len(calls) == 2 and d["text"] == incomplete
     assert next(c for c in d["guardrails"]["checks"] if c["id"] == "structure")["status"] == "flagged"
+
+
+def test_report_needs_success_criteria_and_follow_up():
+    old = GOOD_REPORT.replace(" Success criteria |", "").replace("## Follow-up audit", "## Next")
+    c = next(c for c in guardrails.check_output(old, "report") if c["id"] == "structure")
+    assert c["status"] == "blocked"
+    assert "success criteria column" in c["detail"] and "Follow-up audit" in c["detail"]
+
+
+def test_rule_based_actions_have_owner_when_success_evidence():
+    import audit, pandas as pd
+    df = pd.read_csv("data/sample_performance_ratings.csv")
+    p = audit.prepare(df, ["gender", "age_group", "region"])
+    res = [audit.analyse(p, d) for d in p.dims]
+    recs = audit.recommendations(res, 0.8, p)
+    assert all(r.owner and r.when and r.success for r in recs)
+    assert all(r.evidence for r in recs if r.title != "Governance and monitoring")
+    high = [r for r in recs if r.title.startswith("AI recommendations may under-rate")]
+    assert high and all("p " in r.evidence and "n = " in r.evidence for r in high)
+    md = audit.report_markdown(res, p, 0.8, "sample")
+    assert "| Priority | Finding | Owner | When | Success criteria |" in md
+    assert "## Follow-up audit" in md and audit.follow_up_date() in md and "**Evidence:**" in md

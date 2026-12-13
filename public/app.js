@@ -215,10 +215,11 @@ function renderOverview() {
   const status = (g) => g.suppressed ? ["small", "Hidden (under " + d.options.min_show + " people)"]
     : g.status === "bad" ? ["bad", g.significant ? "Flagged" : "Flagged, could be chance"]
     : g.status === "warn" ? ["warn", "Watch"] : g.status === "small" ? ["small", "Too few people to judge"] : ["ok", "OK"];
-  $("#simple-table").innerHTML = `<table class="data simple"><thead><tr><th>Group</th>
+  const people = (g) => g.suppressed ? `Under ${d.options.min_show}` : g.n.toLocaleString();
+  $("#simple-table").innerHTML = `<table class="data simple"><thead><tr><th>Group</th><th class="num">People</th>
       <th class="num">AI gives a top rating</th>${d.has_truth ? `<th class="num">Reference gives a top rating</th>` : ""}<th>Status</th></tr></thead>
     <tbody>${rows.map(({ r, di, g }) => { const [c, t] = status(g); return `<tr data-dim="${di}" class="${c}">
-      <td><b>${esc(shortName(r.dim, g.group))}</b></td><td class="num">${pct(g.selection_rate)}</td>${d.has_truth ? `<td class="num">${pct(g.mgmt_rate)}</td>` : ""}
+      <td><b>${esc(shortName(r.dim, g.group))}</b></td><td class="num muted">${people(g)}</td><td class="num">${pct(g.selection_rate)}</td>${d.has_truth ? `<td class="num">${pct(g.mgmt_rate)}</td>` : ""}
       <td><span class="st"><span class="dot ${c}"></span>${t}</span></td></tr>`; }).join("")}</tbody></table>
     <p class="hint">Flagged: the AI gives this group a top rating less than ${Math.round(d.settings.thr * 100)}% as often as the best-treated group. A signal to investigate, not proof of discrimination.</p>`;
   $$("#simple-table tr[data-dim]").forEach((tr) => tr.onclick = () => { state.activeDim = +tr.dataset.dim; renderTabs(); renderGroups(); go("groups"); });
@@ -432,11 +433,18 @@ function tableDim(r) {
 /* ------------------------------------------------------------------ report */
 function sig() { return state.data ? JSON.stringify(state.data.payload) : ""; }
 function modelName(id) { const m = state.models && state.models.models.find((x) => x.id === id); return m ? m.name.replace(/\s*\(free\)/i, "") : id; }
+function fmtDate(iso) { const t = new Date(iso + "T00:00:00"); return isNaN(t) ? iso : t.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }); }
 function rulesHtml() {
   const d = state.data;
+  const badge = (x) => `<span class="badge ${x.priority === "High" ? "bad" : x.priority === "Medium" ? "warn" : "small"}">${x.priority}</span>`;
   return `<h2>Summary</h2><p>${esc(d.summary)}</p>
-    ${d.recommendations.map((x) => `<div class="rec ${x.priority}"><h3><span class="badge ${x.priority === "High" ? "bad" : x.priority === "Medium" ? "warn" : "small"}">${x.priority}</span>${esc(x.title)}</h3>
-      <p>${esc(x.finding)}</p><ul>${x.actions.map((a) => `<li>${esc(a)}</li>`).join("")}</ul></div>`).join("")}
+    <h2>Actions</h2>
+    <div class="tbl-wrap"><table class="data actions"><thead><tr><th>Priority</th><th>Finding</th><th>Owner</th><th>When</th><th>Success criteria</th></tr></thead>
+      <tbody>${d.recommendations.map((x) => `<tr><td>${badge(x)}</td><td><b>${esc(x.title)}</b></td><td>${esc(x.owner || "")}</td><td>${esc(x.when || "")}</td><td>${esc(x.success || "")}</td></tr>`).join("")}</tbody></table></div>
+    <h2>Findings and evidence</h2>
+    ${d.recommendations.map((x) => `<div class="rec ${x.priority}"><h3>${badge(x)}${esc(x.title)}</h3>
+      <p>${esc(x.finding)}</p>${x.evidence ? `<p class="evidence"><b>Evidence:</b> ${esc(x.evidence)}</p>` : ""}<ul>${x.actions.map((a) => `<li>${esc(a)}</li>`).join("")}</ul></div>`).join("")}
+    ${d.follow_up_date ? `<h2>Follow-up audit</h2><p>Re-run this audit by <b>${esc(fmtDate(d.follow_up_date))}</b> (90 days), or at the next appraisal cycle if sooner, with the same settings. The actions have worked when every success criterion above is met.</p>` : ""}
     <h2>Method</h2><p>${esc(d.method)}</p>`;
 }
 async function draftReport() {

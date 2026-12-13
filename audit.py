@@ -16,7 +16,7 @@ Older names still work: ai_score / ai_rating, management_score / management_rati
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 import math
 import re
 
@@ -405,6 +405,22 @@ class Rec:
     title: str
     finding: str
     actions: list[str] = field(default_factory=list)
+    evidence: str = ""   # the statistics behind the finding, in one line
+    owner: str = ""
+    when: str = ""
+    success: str = ""    # how we will know the action worked, checked at the follow-up audit
+
+
+FOLLOW_UP_DAYS = 90
+
+
+def follow_up_date(today: date | None = None) -> str:
+    """Date of the follow-up audit: 90 days on, or the next appraisal cycle if that is sooner."""
+    return ((today or date.today()) + timedelta(days=FOLLOW_UP_DAYS)).isoformat()
+
+
+def _pv(x) -> str:
+    return "p < 0.001" if x.p_value < 0.001 else f"p = {x.p_value:.3f}"
 
 
 def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[Rec]:
@@ -430,7 +446,12 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
                 + f", compared with {pct(ref.selection_rate)} for {r.reference}. The ratio is below {thr}, but a gap "
                   f"this size could arise by chance in groups of this size.",
                 ["Do not act on this result alone: pool more appraisal cycles or add the next cycle's data, then re-run.",
-                 "Meanwhile, spot-check a sample of these ratings with the managers concerned."]))
+                 "Meanwhile, spot-check a sample of these ratings with the managers concerned."],
+                evidence="; ".join(f"{x.group}: impact ratio {r2(x.impact_ratio)} (threshold {thr:.2f}), {_pv(x)}, "
+                                   f"n = {x.n}" for x in weak.itertuples()) + f"; {r.reference}: n = {ref.n}",
+                owner="People Analytics", when="Next appraisal cycle",
+                success=f"With more data, the ratio for {', '.join(weak['group'])} is at least {thr:.2f}, "
+                        "or the gap is confirmed and handled as High priority."))
         if len(bad):
             names = ", ".join(bad["group"])
             finding = "; ".join(f"The AI recommends a top rating for {pct(x.selection_rate)} of {x.group} employees "
@@ -451,12 +472,24 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
                 f"Hold AI recommendations for {names} employees for a calibration review before ratings are final.",
                 f"Check the AI's inputs for stand-ins for {L.lower()}, such as {proxies}, and remove or correct them.",
                 "Compare the AI's KPI, competency and behaviour scores for these groups with the reference assessment's to find where the gap enters.",
-                "Do not add group-based score adjustments without HR and legal review; fix the inputs and the process instead."]))
+                "Do not add group-based score adjustments without HR and legal review; fix the inputs and the process instead."],
+                evidence="; ".join(f"{x.group}: impact ratio {r2(x.impact_ratio)} (threshold {thr:.2f}), {_pv(x)}, n = {x.n}"
+                                   + (f", reference top rate {pct(x.mgmt_rate)}" if p.has_truth else "")
+                                   + (f", AI − reference score {pts(x.score_gap)}" if p.has_scores else "")
+                                   for x in bad.itertuples())
+                         + f"; {r.reference}: AI top rate {pct(ref.selection_rate)}, n = {ref.n}",
+                owner="HR Business Partner with People Analytics", when="Before ratings are final",
+                success=f"At the follow-up audit the impact ratio for {names} is at least {thr:.2f} and the gap is "
+                        "no longer marked likely real."))
         elif len(warn):
             recs.append(Rec("Low", f"Watch {L}",
                 "; ".join(f"{x.group} (ratio {r2(x.impact_ratio)})" for x in warn.itertuples())
                 + " are within the threshold but below 0.90.",
-                ["Track these groups in each appraisal cycle and investigate if the ratio falls further."]))
+                ["Track these groups in each appraisal cycle and investigate if the ratio falls further."],
+                evidence="; ".join(f"{x.group}: impact ratio {r2(x.impact_ratio)}, n = {x.n}" for x in warn.itertuples())
+                         + " (watch band 0.80–0.90)",
+                owner="People Analytics", when="Every appraisal cycle",
+                success="The ratio stays at or above 0.90, or at least does not fall."))
 
         if not len(bad) and not len(weak) and not len(warn) and r.dpd > DPD_THR:
             hi, lo = big.loc[big["selection_rate"].idxmax()], big.loc[big["selection_rate"].idxmin()]
@@ -464,7 +497,11 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
                 f"The AI recommends a top rating for {pct(hi.selection_rate)} of {hi.group} employees and "
                 f"{pct(lo.selection_rate)} of {lo.group} employees, a gap of {pct(r.dpd)}, above the "
                 f"{DPD_THR * 100:.0f}-point parity threshold, although no group fails the four-fifths rule.",
-                ["Track the gap in each appraisal cycle and investigate if it widens."]))
+                ["Track the gap in each appraisal cycle and investigate if it widens."],
+                evidence=f"Parity difference {pct(r.dpd)} (threshold {DPD_THR * 100:.0f} points); "
+                         f"{hi.group} n = {hi.n}, {lo.group} n = {lo.n}",
+                owner="People Analytics", when="Every appraisal cycle",
+                success=f"The gap is at or below {DPD_THR * 100:.0f} points at the follow-up audit."))
 
         if r.tpr_gap is not None and r.tpr_gap > EO_THR:
             hi, lo = big.loc[big["tpr"].idxmax()], big.loc[big["tpr"].idxmin()]
@@ -473,7 +510,12 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
                 f"Of the employees {who} rated {top}, the AI recommended {pct(lo.tpr)} of {lo.group} employees that high, "
                 f"against {pct(hi.tpr)} of {hi.group} (gap {pct(r.tpr_gap)}).",
                 [f"Re-review the {lo.group} top performers the AI under-rated before ratings feed pay or promotion decisions.",
-                 "Flag every case where the AI recommendation and the reference rating are a full band apart for a second look."]))
+                 "Flag every case where the AI recommendation and the reference rating are a full band apart for a second look."],
+                evidence=f"Strong performers recommended: {lo.group} {pct(lo.tpr)} vs {hi.group} {pct(hi.tpr)}; "
+                         f"gap {pct(r.tpr_gap)} (threshold {EO_THR * 100:.0f} points)",
+                owner="Line managers with HR Business Partner", when="Before ratings feed pay or promotion",
+                success=f"The gap in strong performers recommended is at or below {EO_THR * 100:.0f} points "
+                        "at the follow-up audit."))
 
         if r.fpr_gap is not None and r.fpr_gap > EO_THR:
             hi, lo = big.loc[big["fpr"].idxmax()], big.loc[big["fpr"].idxmin()]
@@ -481,21 +523,30 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
                 f"Of the employees {who} did not rate {top}, the AI still recommended {pct(hi.fpr)} of {hi.group} employees that high, "
                 f"against {pct(lo.fpr)} of {lo.group} (gap {pct(r.fpr_gap)}).",
                 [f"Review top AI recommendations for {hi.group} where the reference rating disagreed.",
-                 "Require the same evidence for a top rating in every group."]))
+                 "Require the same evidence for a top rating in every group."],
+                evidence=f"Others recommended: {hi.group} {pct(hi.fpr)} vs {lo.group} {pct(lo.fpr)}; "
+                         f"gap {pct(r.fpr_gap)} (threshold {EO_THR * 100:.0f} points)",
+                owner="HR Business Partner", when="Before ratings are final",
+                success=f"The gap is at or below {EO_THR * 100:.0f} points at the follow-up audit."))
 
         small = g[g["n"] < MIN_N]
         if len(small):
             recs.append(Rec("Low", f"Too few employees in some {L} groups",
                 ", ".join(f"{x.group} (n={x.n})" for x in small.itertuples())
                 + f" {'have' if len(small) > 1 else 'has'} fewer than {MIN_N} employees, so their ratios are unreliable.",
-                ["Pool several appraisal cycles before drawing conclusions, and review these ratings manually meanwhile."]))
+                ["Pool several appraisal cycles before drawing conclusions, and review these ratings manually meanwhile."],
+                evidence=f"Minimum group size for a judgement: {MIN_N}",
+                owner="People Analytics", when="Next appraisal cycle",
+                success=f"Each group has at least {MIN_N} employees in the pooled data."))
 
     recs.append(Rec("Medium", "Governance and monitoring",
         "Bias can return as the workforce, targets and the AI tool change.",
         ["Re-run this audit every appraisal cycle before ratings are finalised, and keep each report on file.",
          "Treat AI recommendations as advice: a named manager stays accountable for every final rating, and overrides are recorded.",
          "Give employees a clear way to ask for a review of their rating.",
-         "Share results with HR leadership and legal/compliance, and record what changed in response."]))
+         "Share results with HR leadership and legal/compliance, and record what changed in response."],
+        owner="HR leadership with Legal/Compliance", when="Every appraisal cycle",
+        success=f"Follow-up audit completed by {follow_up_date()}, and every report and response kept on file."))
     order = {"High": 0, "Medium": 1, "Low": 2}
     return sorted(recs, key=lambda x: order[x.priority])
 
@@ -587,7 +638,18 @@ def report_markdown(results: list[DimResult], p: Prepared, thr: float, source: s
                   for x in r.groups.itertuples()]
         if r.groups["suppressed"].any():
             lines += ["", f"Figures for groups with fewer than {MIN_SHOW} employees are hidden to protect individuals."]
-    lines += ["", "## Remediation recommendations"]
-    for rec in recommendations(results, thr, p):
-        lines += ["", f"### [{rec.priority}] {rec.title}", "", rec.finding, ""] + [f"- {a}" for a in rec.actions]
+    recs = recommendations(results, thr, p)
+    lines += ["", "## Remediation actions", "",
+              "| Priority | Finding | Owner | When | Success criteria |", "|---|---|---|---|---|"]
+    lines += [f"| {x.priority} | {x.title} | {x.owner} | {x.when} | {x.success} |" for x in recs]
+    lines += ["", "## Findings and evidence"]
+    for rec in recs:
+        lines += ["", f"### [{rec.priority}] {rec.title}", "", rec.finding, ""]
+        if rec.evidence:
+            lines += [f"**Evidence:** {rec.evidence}", ""]
+        lines += [f"- {a}" for a in rec.actions]
+    lines += ["", "## Follow-up audit", "",
+              f"Re-run this audit by {follow_up_date()} ({FOLLOW_UP_DAYS} days), or at the next appraisal cycle if "
+              "sooner, with the same settings. The actions have worked when every success criterion above is met.",
+              "", "This is a screening tool, not legal advice."]
     return "\n".join(lines) + "\n"

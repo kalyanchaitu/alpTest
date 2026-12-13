@@ -125,7 +125,8 @@ OUTPUT_NAMES = {"group_adjustment": "Never recommends changing scores by group",
 BLOCKING = ("group_adjustment", "legal", "individuals")
 REPORT_SECTIONS = [("Executive summary", r"executive summary"), ("Key findings", r"key findings"),
                    ("Likely causes", r"likely causes"), ("Recommended actions", r"recommended actions"),
-                   ("Monitoring and governance", r"monitoring")]
+                   ("Monitoring and governance", r"monitoring"),
+                   ("Follow-up audit", r"follow.?up")]
 
 
 def _check(cid: str, status: str, detail: str = "", names=None) -> dict:
@@ -225,8 +226,11 @@ def check_output(text: str, kind: str = "report", unverified=None, unknown_citat
                       f"Stated as fact: “{_short(hits[0])}”" if hits else ""))
     if kind == "report":
         missing = [name for name, rx in REPORT_SECTIONS if not re.search(r"^#{1,3}\s*" + rx, text, re.I | re.M)]
-        if not re.search(r"^\s*\|\s*priority\s*\|", text, re.I | re.M):
+        head = re.search(r"^\s*\|\s*priority\s*\|.*$", text, re.I | re.M)
+        if not head:
             missing.append("actions table")
+        elif not re.search(r"success", head.group(0), re.I):
+            missing.append("success criteria column")
         if not re.search(r"not legal advice", text, re.I):
             missing.append("not-legal-advice note")
         out.append(_check("structure", "blocked" if missing else "pass",
