@@ -33,7 +33,6 @@ from audit import MIN_N, STATUS_TEXT, label
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_MODEL = "google/gemma-4-31b-it:free"
 TIMEOUT_S = 90
-MAX_TOKENS = 8000   # includes hidden reasoning on "thinking" models; the report itself is ~1,200
 
 SYSTEM_PROMPT = """You are an HR analytics and AI-fairness specialist writing an audit report for HR leadership \
 of a manufacturing company. The company uses an AI tool that suggests annual performance ratings. \
@@ -165,9 +164,7 @@ def call_openrouter(messages: list[dict], api_key: str, model: str = DEFAULT_MOD
 
     `fallbacks` are tried by OpenRouter, in order, if `model` is busy or unavailable (free models often are).
     The model that actually answered is returned, so it can be shown on the report."""
-    req_body = {"model": model, "messages": messages, "temperature": 0.3, "max_tokens": MAX_TOKENS,
-                # Thinking models (e.g. Nemotron) can spend the whole budget reasoning; keep it short and hidden.
-                "reasoning": {"effort": "low", "exclude": True}}
+    req_body = {"model": model, "messages": messages, "temperature": 0.3}
     chain = [m for m in dict.fromkeys([model, *(fallbacks or [])]) if m]
     if len(chain) > 1:
         req_body["models"] = chain[:3]
