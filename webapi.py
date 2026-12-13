@@ -253,8 +253,15 @@ def _call(messages, key, model):
     return llm_report.call_openrouter(messages, key, model, timeout=LLM_TIMEOUT_S, fallbacks=fallbacks)
 
 
+def _single(messages, key, model):
+    """Ask only the chosen model, with no fallback. Used for model comparisons ("fallback": false)."""
+    return llm_report.call_openrouter(messages, key, model, timeout=LLM_TIMEOUT_S)
+
+
 def draft(body: dict, headers: dict, caller=None) -> dict:
     payload = _check_payload(body)
+    if caller is None and body.get("fallback") is False:
+        caller = _single
     key, key_source = api_key_from(headers)
     if not key:
         raise ApiError("AI features are off: no OpenRouter API key is set on the server. "
