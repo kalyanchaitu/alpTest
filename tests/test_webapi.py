@@ -196,3 +196,20 @@ def test_vercel_handler_end_to_end():
             assert r.read().startswith(b"employee_id,")
     finally:
         server.shutdown()
+
+
+def test_slow_model_hits_deadline(monkeypatch):
+    import time
+    import llm_report
+
+    def slow(*a, **k):
+        time.sleep(3)
+        raise AssertionError("should have timed out first")
+    monkeypatch.setattr(llm_report.urllib.request, "urlopen", slow)
+    start = time.time()
+    try:
+        llm_report.call_openrouter([{"role": "user", "content": "hi"}], "k", timeout=1)
+        assert False, "expected LLMError"
+    except llm_report.LLMError as e:
+        assert "did not finish within 1 seconds" in str(e)
+    assert time.time() - start < 2

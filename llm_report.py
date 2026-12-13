@@ -18,6 +18,7 @@ OPENROUTER_MODEL     optional; default "google/gemma-4-31b-it:free" (a named fre
 """
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import re
 import urllib.error
@@ -32,6 +33,7 @@ from audit import MIN_N, STATUS_TEXT, label
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_MODEL = "google/gemma-4-31b-it:free"
 TIMEOUT_S = 90
+MAX_TOKENS = 1600   # ~800-word report plus sources; keeps free models fast
 
 SYSTEM_PROMPT = """You are an HR analytics and AI-fairness specialist writing an audit report for HR leadership \
 of a manufacturing company. The company uses an AI tool that suggests annual performance ratings. \
@@ -163,7 +165,7 @@ def call_openrouter(messages: list[dict], api_key: str, model: str = DEFAULT_MOD
 
     `fallbacks` are tried by OpenRouter, in order, if `model` is busy or unavailable (free models often are).
     The model that actually answered is returned, so it can be shown on the report."""
-    req_body = {"model": model, "messages": messages, "temperature": 0.3}
+    req_body = {"model": model, "messages": messages, "temperature": 0.3, "max_tokens": MAX_TOKENS}
     chain = [m for m in dict.fromkeys([model, *(fallbacks or [])]) if m]
     if len(chain) > 1:
         req_body["models"] = chain[:3]
@@ -171,9 +173,18 @@ def call_openrouter(messages: list[dict], api_key: str, model: str = DEFAULT_MOD
     req = urllib.request.Request(API_URL, data=body, method="POST", headers={
         "Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
         "HTTP-Referer": "https://github.com/kalyanchaitu/alpTest", "X-Title": "AI Bias Audit Dashboard"})
-    try:
+    def fetch():
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = json.loads(resp.read().decode())
+            return json.loads(resp.read().decode())
+
+    # OpenRouter sends keep-alive bytes while a model is working, so a socket timeout alone never fires.
+    # A wall-clock deadline makes sure we answer before the hosting platform cuts the request off.
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        data = pool.submit(fetch).result(timeout=timeout)
+    except concurrent.futures.TimeoutError as e:
+        raise LLMError(f"The model did not finish within {timeout} seconds (free models are sometimes slow). "
+                       "Try again, or pick a faster model in Settings, such as Nemotron Lightning.") from e
     except urllib.error.HTTPError as e:
         detail = ""
         try:
@@ -189,6 +200,8 @@ def call_openrouter(messages: list[dict], api_key: str, model: str = DEFAULT_MOD
         raise LLMError(f"OpenRouter error {e.code}: {detail or e.reason}. {hints.get(e.code, '')}".strip()) from e
     except (urllib.error.URLError, TimeoutError) as e:
         raise LLMError(f"Could not reach OpenRouter: {getattr(e, 'reason', e)}") from e
+    finally:
+        pool.shutdown(wait=False)
     if "error" in data:
         raise LLMError(f"OpenRouter error: {data['error'].get('message', data['error'])}")
     try:
