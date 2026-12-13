@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rating Fairness Audit</title>
-<meta name="description" content="Audit AI recommendations for performance ratings for demographic bias and generate a remediation report.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%230E7C7B'/><path d='M9 21h14M16 9v12M10 13h12M10 13l-3 5h6zM22 13l-3 5h6z' stroke='white' stroke-width='1.8' fill='none' stroke-linejoin='round' stroke-linecap='round'/></svg>">
+<title>Fairness Auditor · HR decision intelligence</title>
+<meta name="description" content="Fairness Auditor evaluates AI-recommended performance ratings against independent reference assessments, shows demographic disparities and generates a remediation plan.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='9' fill='%2314a3a1'/><rect x='6.5' y='10' width='17' height='4.5' rx='2.25' fill='white'/><rect x='6.5' y='17.5' width='10' height='4.5' rx='2.25' fill='white' fill-opacity='.72'/><path d='M20.5 6.5v19' stroke='%230d2a31' stroke-width='1.6' stroke-linecap='round' stroke-dasharray='2.2 2.2'/></svg>">
 <script>try{const t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -16,8 +16,8 @@
 <div class="app">
   <nav class="side" aria-label="Main">
     <div class="brand">
-      <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#14a3a1"/><path d="M9 21h14M16 9v12M10 13h12M10 13l-3 5h6zM22 13l-3 5h6z" stroke="#fff" stroke-width="1.8" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg>
-      <div class="brand-text"><span class="brand-name">Rating Fairness</span><span class="brand-sub">AI rating audit</span></div>
+      <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#14a3a1"/><rect x="6.5" y="10" width="17" height="4.5" rx="2.25" fill="#fff"/><rect x="6.5" y="17.5" width="10" height="4.5" rx="2.25" fill="#fff" fill-opacity=".72"/><path d="M20.5 6.5v19" stroke="#0d2a31" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="2.2 2.2"/></svg>
+      <div class="brand-text"><span class="brand-name">Fairness Auditor</span><span class="brand-sub">HR decision intelligence</span></div>
       <button type="button" class="icon-btn" id="open-cmd" aria-label="Search and commands (Ctrl+K)" title="Search  ⌘K"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.5 13.5 3 3"/></svg></button>
     </div>
     <button type="button" class="new-audit" id="new-audit"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 4v12M4 10h12"/></svg><span>New audit</span></button>
@@ -60,8 +60,9 @@
         <div class="lp">
           <div class="lp-hero">
             <div class="lp-copy">
-              <h1 class="lp-title">Fairness audits for AI-powered performance reviews</h1>
-              <p class="lp-lede">Check every AI-recommended rating for gender, age and region bias before it's final. See which groups are under-rated, whether the gap is real, and exactly what to fix.</p>
+              <p class="lp-kicker">Fairness Auditor <span>HR decision intelligence</span></p>
+              <h1 class="lp-title">AI performance rating fairness audit</h1>
+              <p class="lp-lede">Evaluate AI-recommended employee performance ratings against independent reference assessments. Explore demographic disparities by gender, age and region, see whether each gap is real, and get remediation actions with owners and success criteria.</p>
               <div class="lp-cta">
                 <button type="button" class="btn primary lg" id="use-sample">Try it with sample data</button>
                 <label class="btn lg" for="file">Upload your ratings</label>

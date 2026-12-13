@@ -1,4 +1,4 @@
-/* Rating Fairness Audit — front end.
+/* Fairness Auditor — front end.
    All numbers come from the Python API (/api/audit). This file renders them and talks to /api/report and /api/chat. */
 "use strict";
 
@@ -82,7 +82,7 @@ function route() {
   $("#top-crumb").hidden = !state.loaded;
   $("#nav-hint").hidden = state.loaded;
   $(".top").hidden = !state.loaded;
-  document.title = state.loaded ? `${TITLES[state.view]} · Rating Fairness Audit` : "Rating Fairness Audit";
+  document.title = state.loaded ? `${TITLES[state.view]} · Fairness Auditor` : "Fairness Auditor · HR decision intelligence";
 }
 function go(view) { if (location.hash !== "#" + view) location.hash = view; else route(); window.scrollTo(0, 0); }
 function datasetName() { return state.csv ? state.name : "Sample dataset"; }

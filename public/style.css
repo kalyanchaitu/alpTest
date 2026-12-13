@@ -671,3 +671,12 @@ ul.success .badge { flex: none; min-width: 62px; text-align: center; }
   .side .nav-item.active::before { display: none; }
 }
 .top[hidden] { display: none; }
+.lp-kicker { margin: 0 0 18px; display: inline-flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 650; color: var(--accent); }
+.lp-kicker span { font-weight: 500; color: var(--ink-3); padding-left: 10px; border-left: 1px solid var(--border-strong); }
+.lp-title { max-width: 16ch; }
+.app { grid-template-columns: 252px minmax(0, 1fr); }
+.brand svg rect { stroke: none; }
+.brand-name, .brand-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand-sub { font-size: 11.5px; }
+.brand .icon-btn { margin-right: -4px; }
+@media (max-width: 860px) { .app { grid-template-columns: minmax(0, 1fr); } }
