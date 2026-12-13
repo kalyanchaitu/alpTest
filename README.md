@@ -196,9 +196,10 @@ webapi.py                              API: audit, report, chat, models, sample,
 kb.py, kb/                             Reference library and BM25 retrieval for grounded reports (RAG)
 audit.py                               Metrics, recommendations and rule-based report (pandas only)
 llm_report.py                          Prompts, OpenRouter client and the number check
+guardrails.py                          AI guardrails: input checks, output checks, rewrite and removal
 dev_server.py                          Local server: same page and API on http://localhost:8000
 data/sample_performance_ratings.csv    Synthetic sample data
-tests/                                 Tests for the API and retrieval (no network needed)
+tests/                                 Tests: API, retrieval, analysis guardrails, AI red-team set (no network)
 vercel.json, requirements.txt          Deployment (only pandas and numpy are installed)
 streamlit_app/                         Earlier Streamlit version, kept as a fallback
 .devcontainer/                         GitHub Codespaces setup
