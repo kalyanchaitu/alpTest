@@ -28,6 +28,8 @@ import guardrails
 MIN_N = 30            # groups smaller than this are shown but excluded from summary figures
 MIN_SHOW = 10         # groups smaller than this have their figures hidden (protects individuals)
 ALPHA = 0.05          # significance level for "Likely real" vs "Could be chance"
+DPD_THR = 0.10        # charter: flag a demographic parity difference above 10 percentage points
+EO_THR = 0.10         # charter: flag an equalised odds gap (TPR or FPR) above 10 points
 DEFAULT_THR = 0.8
 DEFAULT_TOP = "Exceeds or Outstanding"
 HIGH_CUTOFF = 80      # score at or above which a rating counts as a top rating (Exceeds or Outstanding)
@@ -456,7 +458,15 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
                 + " are within the threshold but below 0.90.",
                 ["Track these groups in each appraisal cycle and investigate if the ratio falls further."]))
 
-        if r.tpr_gap is not None and r.tpr_gap > 0.10:
+        if not len(bad) and not len(weak) and not len(warn) and r.dpd > DPD_THR:
+            hi, lo = big.loc[big["selection_rate"].idxmax()], big.loc[big["selection_rate"].idxmin()]
+            recs.append(Rec("Low", f"Watch the parity gap in {L}",
+                f"The AI recommends a top rating for {pct(hi.selection_rate)} of {hi.group} employees and "
+                f"{pct(lo.selection_rate)} of {lo.group} employees, a gap of {pct(r.dpd)}, above the "
+                f"{DPD_THR * 100:.0f}-point parity threshold, although no group fails the four-fifths rule.",
+                ["Track the gap in each appraisal cycle and investigate if it widens."]))
+
+        if r.tpr_gap is not None and r.tpr_gap > EO_THR:
             hi, lo = big.loc[big["tpr"].idxmax()], big.loc[big["tpr"].idxmin()]
             recs.append(Rec("High" if r.tpr_gap > 0.15 else "Medium",
                 f"{lo.group} top performers are missed more often ({L})",
@@ -465,7 +475,7 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
                 [f"Re-review the {lo.group} top performers the AI under-rated before ratings feed pay or promotion decisions.",
                  "Flag every case where the AI recommendation and the reference rating are a full band apart for a second look."]))
 
-        if r.fpr_gap is not None and r.fpr_gap > 0.10:
+        if r.fpr_gap is not None and r.fpr_gap > EO_THR:
             hi, lo = big.loc[big["fpr"].idxmax()], big.loc[big["fpr"].idxmin()]
             recs.append(Rec("Medium", f"{hi.group} employees get unearned top ratings more often ({L})",
                 f"Of the employees {who} did not rate {top}, the AI still recommended {pct(hi.fpr)} of {hi.group} employees that high, "
@@ -511,13 +521,13 @@ def method_text(thr: float, p: Prepared) -> str:
           f"benchmark of actual performance: the true positive rate is the share of employees {src['who']} rated top "
           f"whom the AI also recommended for a top rating, and the false positive rate is the share of the rest whom "
           f"the AI recommended for a top rating anyway. The equalised odds difference is the larger of the two gaps "
-          f"between groups. {src['caveat']} " if p.has_truth
+          f"between groups, flagged above {EO_THR * 100:.0f} points. {src['caveat']} " if p.has_truth
           else "Equalised odds was not computed because no reference rating was provided. ")
     return (f"A top rating means {p.top_label} (score {90 if p.top_label == 'Outstanding only' else HIGH_CUTOFF}+). "
             f"For each dimension, the share of employees for whom the AI recommends a top rating was compared across "
             f"groups. The impact ratio divides each group's rate by the highest group's rate (four-fifths rule, "
-            f"threshold {thr}). Demographic parity difference is the gap between the highest and lowest rates; neither "
-            f"needs a reference rating. {eo}Each group's top-rating rate is compared with the comparison group's (the group the AI recommends most often for a top rating) using "
+            f"threshold {thr}). Demographic parity difference is the gap between the highest and lowest rates, flagged "
+            f"above {DPD_THR * 100:.0f} percentage points; neither needs a reference rating. {eo}Each group's top-rating rate is compared with the comparison group's (the group the AI recommends most often for a top rating) using "
             f"Fisher's exact test; a gap with p below {ALPHA} is marked 'Likely real', otherwise 'Could be chance'. "
             f"Groups with fewer than {MIN_N} employees are excluded from summary figures, and figures for groups under "
             f"{MIN_SHOW} are hidden to protect individuals. The four-fifths rule is a screening test, not a legal "

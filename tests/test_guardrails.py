@@ -211,3 +211,25 @@ def test_wording_uses_ai_recommendation():
     assert "AI recommendation" in d["method"] and "AI recommendations show potential adverse impact" in d["summary"]
     assert "ai_recommendation_top_rate" in d["payload"]["dimensions"][0]["groups"][0]
     assert "manager_top_rating_rate" not in json.dumps(d["payload"])
+
+
+# --------------------------------------------------------------------------- charter thresholds on every metric
+def test_every_dimension_reports_all_metric_flags():
+    _, d = call({})
+    f = {x["dim"]: x["flags"] for x in d["dims"]}
+    assert f["gender"] == {"impact_ratio": True, "parity": True, "equalised_odds": True}
+    assert f["region"] == {"impact_ratio": False, "parity": False, "equalised_odds": True}   # East: 0.81, 8.4%, 12.7%
+    t = d["options"]["thresholds"]
+    assert t["parity"] == 0.10 and t["equalised_odds"] == 0.10 and t["impact_ratio"] == 0.8
+    assert d["payload"]["parity_difference_threshold"] == "10 percentage points"
+    assert "flagged above 10 percentage points" in d["method"]
+
+
+def test_parity_gap_alone_gets_a_watch_recommendation():
+    rows = [{"gender": "A", "ai_score": 85 if i < 50 else 50} for i in range(100)]
+    rows += [{"gender": "B", "ai_score": 85 if i < 38 else 50} for i in range(100)]   # ratio 0.76? no: 0.38/0.50
+    p = audit.prepare(pd.DataFrame(rows))
+    r = audit.analyse(p, "gender", thr=0.7)                                          # ratio 0.76 passes at 0.70
+    assert r.dpd > 0.10 and r.worst_di >= 0.7
+    recs = audit.recommendations([r], 0.7, p)
+    assert any("parity gap" in x.title for x in recs) or any(x.title.startswith("Watch") for x in recs)

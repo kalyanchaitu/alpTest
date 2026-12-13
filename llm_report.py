@@ -115,6 +115,8 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
                            ai_minus_reference_score=audit.pts(g.score_gap))
             groups.append(row)
         dims.append({"dimension": label(r.dim), "status": STATUS_TEXT[r.status], "comparison_group": r.reference,
+                     "parity_above_threshold": bool(r.dpd > audit.DPD_THR),
+                     "equalised_odds_above_threshold": bool(r.eod is not None and r.eod > audit.EO_THR),
                      "parity_difference": audit.pct(r.dpd), "equalised_odds_difference": audit.pct(r.eod),
                      "groups": groups})
     return {
@@ -122,6 +124,8 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
         "employees": len(p.df),
         "top_rating_definition": p.top_label,
         "impact_ratio_threshold": f"{thr:.2f}",
+        "parity_difference_threshold": f"{audit.DPD_THR * 100:.0f} percentage points",
+        "equalised_odds_threshold": f"{audit.EO_THR * 100:.0f} points",
         "minimum_group_size": MIN_N,
         "reference_source": audit.REF_SOURCES[p.ref_source]["label"] if p.has_truth else "none provided",
         "ai_recommendation_top_rate_overall": audit.pct(p.df["decision"].mean()),

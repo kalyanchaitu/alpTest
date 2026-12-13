@@ -203,6 +203,7 @@ function renderOverview() {
   ];
   $("#kpis").innerHTML = tiles.map((t) => `<div class="kpi"><div class="k-label">${t.l}</div><div class="k-value">${t.v}</div><div class="k-note">${t.n}</div><div class="k-viz">${t.viz}</div></div>`).join("");
 
+  renderScorecard();
   $("#flag-count").textContent = list.length ? `${list.length} group${list.length > 1 ? "s" : ""}` : "";
   $("#flagged").innerHTML = list.length ? `<div class="flist">${list.map((it) => {
       const less = Math.round((1 - it.g.impact_ratio) * 100), s = source(it);
@@ -222,6 +223,36 @@ function renderOverview() {
     <div class="legend"><span><span class="dot bad"></span>Below ${d.settings.thr.toFixed(2)}: potential adverse impact</span><span><span class="dot warn"></span>${d.settings.thr.toFixed(2)}–0.90: monitor</span><span><span class="dot ok"></span>0.90 or above</span><span><span class="dot small"></span>Fewer than ${d.options.min_n} people</span></div>`;
 }
 
+/* All four charter metrics per dimension, each marked against its threshold. */
+function renderScorecard() {
+  const d = state.data, t = d.options.thresholds, pp = (x) => (x * 100).toFixed(0);
+  const cell = (cls, value, sub, note) => `<div class="sc-v"><span class="dot ${cls}"></span><b>${value}</b>${sub ? `<span class="muted"> ${esc(sub)}</span>` : ""}</div><div class="sc-n">${note}</div>`;
+  const rows = d.dims.map((r, i) => {
+    const ir = r.status === "bad" ? "bad" : r.status === "warn" ? "warn" : "ok";
+    const irNote = ir === "bad" ? `Below ${t.impact_ratio.toFixed(2)}` : ir === "warn" ? `Monitor (below ${t.monitor.toFixed(2)})` : "Within threshold";
+    const dp = r.flags.parity ? "bad" : "ok";
+    const eo = r.eod == null ? "small" : r.flags.equalised_odds ? "bad" : "ok";
+    const eoNote = r.eod == null ? "Needs a reference rating" : r.flags.equalised_odds ? `Above ${pp(t.equalised_odds)} pts` : `Within ${pp(t.equalised_odds)} pts`;
+    const flagged = [r.flags.impact_ratio, r.flags.parity, r.flags.equalised_odds].filter(Boolean).length;
+    return `<tr data-dim="${i}" tabindex="0">
+      <td><b>${esc(label(r.dim))}</b><div class="sc-n">${flagged ? `${flagged} of 3 metrics flagged` : "No metric flagged"}</div></td>
+      <td>${cell(ir, r2(r.worst_di), r.worst_group, irNote)}</td>
+      <td>${cell(dp, pct(r.dpd, 1), "", r.flags.parity ? `Above ${pp(t.parity)} pts` : `Within ${pp(t.parity)} pts`)}</td>
+      <td>${cell(eo, r.eod == null ? "—" : pct(r.eod, 1), "", eoNote)}</td>
+      <td>${d.has_bands ? `<button type="button" class="link-btn" data-mix="${i}">View rating mix</button><div class="sc-n">Visual review</div>` : `<span class="muted">Needs rating bands</span>`}</td></tr>`;
+  }).join("");
+  $("#scorecard").innerHTML = `<div class="table-wrap"><table class="data scorecard"><thead><tr><th>Dimension</th>
+      <th>Impact ratio <span class="th-sub">lowest · flag &lt; ${t.impact_ratio.toFixed(2)}</span></th>
+      <th>Parity difference <span class="th-sub">flag &gt; ${pp(t.parity)} pts</span></th>
+      <th>Equalised odds difference <span class="th-sub">flag &gt; ${pp(t.equalised_odds)} pts</span></th>
+      <th>Distribution check <span class="th-sub">rating bands</span></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  const open = (i, mix) => { state.activeDim = i; renderTabs(); renderGroups(); go("groups"); if (mix) setTimeout(() => $("#p-mix").scrollIntoView({ behavior: "smooth", block: "start" }), 60); };
+  $$("#scorecard tr[data-dim]").forEach((tr) => {
+    tr.onclick = (e) => { if (!e.target.closest("[data-mix]")) open(+tr.dataset.dim); };
+    tr.onkeydown = (e) => { if (e.key === "Enter") open(+tr.dataset.dim); };
+  });
+  $$("#scorecard [data-mix]").forEach((b) => b.onclick = () => open(+b.dataset.mix, true));
+}
 function miniBars(it) {
   const d = state.data, { g, ref } = it, W = 200, bh = 7, gap = 6;
   const rows = [["selection_rate", "--ai", "AI"]];
@@ -252,10 +283,13 @@ function renderGroups() {
   $("#dim-chart").innerHTML = `<div class="chart">${chartRates(r, 1000, true)}</div>${hiddenNote(r)}`;
   const pool = r.groups.filter((x) => x.n >= d.options.min_n && !x.suppressed);
   const lo = d.has_scores && (pool.length ? pool : visible(r)).reduce((a, b) => (b.score_gap < a.score_gap ? b : a));
+  const t = d.options.thresholds, pp = (x) => (x * 100).toFixed(0);
+  const irNote = r.status === "bad" ? `below ${t.impact_ratio.toFixed(2)}` : r.status === "warn" ? `monitor, below ${t.monitor.toFixed(2)}` : "within threshold";
   const tiles = [
-    { l: "Lowest impact ratio", v: r2(r.worst_di), n: `<span class="dot ${r.status}"></span> ${esc(r.worst_group)}` },
-    { l: "Parity difference", v: pct(r.dpd, 1), n: "Highest minus lowest top-rating rate" },
-    { l: "Equalised odds difference", v: pct(r.eod, 1), n: d.has_truth ? "Largest gap in agreement with the reference rating" : "Needs a reference rating" },
+    { l: "Lowest impact ratio", v: r2(r.worst_di), n: `<span class="dot ${r.status}"></span> ${esc(r.worst_group)}: ${irNote}` },
+    { l: "Parity difference", v: pct(r.dpd, 1), n: `<span class="dot ${r.flags.parity ? "bad" : "ok"}"></span> ${r.flags.parity ? "Above" : "Within"} the ${pp(t.parity)}-point threshold` },
+    { l: "Equalised odds difference", v: pct(r.eod, 1), n: !d.has_truth ? "Needs a reference rating"
+        : `<span class="dot ${r.flags.equalised_odds ? "bad" : "ok"}"></span> ${r.flags.equalised_odds ? "Above" : "Within"} the ${pp(t.equalised_odds)}-point threshold` },
     { l: "Largest AI under-scoring", v: lo ? pts(lo.score_gap) : "—", n: lo ? esc(lo.group) : "Needs both scores" },
   ];
   $("#dim-metrics").innerHTML = tiles.map((t) => `<div class="kpi"><div class="k-label">${t.l}</div><div class="k-value">${t.v}</div><div class="k-note">${t.n}</div></div>`).join("");

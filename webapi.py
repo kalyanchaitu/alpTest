@@ -187,6 +187,8 @@ def run_audit(body: dict) -> dict:
             "dim": r.dim, "label": audit.label(r.dim), "status": r.status, "status_text": audit.STATUS_TEXT[r.status],
             "reference": r.reference, "dpd": r.dpd, "eod": r.eod, "tpr_gap": r.tpr_gap, "fpr_gap": r.fpr_gap,
             "worst_group": r.worst_group, "worst_di": r.worst_di,
+            "flags": {"impact_ratio": r.worst_di < thr, "parity": r.dpd > audit.DPD_THR,
+                      "equalised_odds": r.eod is not None and r.eod > audit.EO_THR},
             "groups": groups.to_dict(orient="records"), "distribution": dist})
 
     mt = pd.concat([r.groups.assign(dimension=r.dim) for r in results])
@@ -212,7 +214,9 @@ def run_audit(body: dict) -> dict:
         "removed_columns": removed,
         "options": {"candidates": candidates, "dept_column": dept_col, "departments": dept_values,
                     "top_options": list(audit.TOP_BANDS), "bands": audit.BANDS, "min_n": audit.MIN_N,
-                    "min_show": audit.MIN_SHOW, "alpha": audit.ALPHA},
+                    "min_show": audit.MIN_SHOW, "alpha": audit.ALPHA,
+                    "thresholds": {"impact_ratio": thr, "monitor": 0.9, "parity": audit.DPD_THR,
+                                   "equalised_odds": audit.EO_THR}},
         "has_truth": p.has_truth, "has_scores": p.has_scores, "has_bands": p.has_bands,
         "overall": {"ai_top_rate": float(p.df["decision"].mean()),
                     "mgmt_top_rate": float(p.df["qualified"].mean()) if p.has_truth else None,

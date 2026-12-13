@@ -63,7 +63,7 @@ The assistant uses the same library for policy questions ("Can employees appeal 
 
 ## What it shows
 
-- **Overview:** employees audited, top-rating rates for the AI recommendation vs the reference rating, dimensions with adverse impact, the lowest impact ratio, and an impact-ratio heatmap of every group.
+- **Overview:** a fairness-metrics scorecard (impact ratio, parity difference, equalised odds and the distribution check for every dimension, each marked against its threshold: < 0.80, > 10 points, > 10 points, visual review), employees audited, top-rating rates for the AI recommendation vs the reference rating, dimensions with adverse impact, the lowest impact ratio, and an impact-ratio heatmap of every group.
 - **Detail for each dimension:** parity difference, equalised odds difference, top-rating rates (AI recommendation vs reference rating, with the four-fifths line), true and false positive rates, the average AI − reference score gap, the rating-band mix, and a table of every figure.
 - **Remediation report:** an AI-drafted narrative (executive summary, findings, likely causes, actions table with owners and timing, monitoring), a rule-based report that always works, and downloads (.md report, .csv metrics).
 - **Ask the model:** a chat about the results, with suggested questions.
