@@ -7,6 +7,7 @@ Routes
 ------
 GET  /api/models   free OpenRouter models for the model picker, plus whether AI features are switched on
 GET  /api/sample   the sample / template CSV
+GET  /api/kb       the reference library used to ground the remediation report (RAG)
 POST /api/audit    {csv?, dims?, top?, thr?, dept?}          -> all metrics, charts data, rule-based report
 POST /api/report   {payload, model}                          -> AI-drafted remediation report
 POST /api/chat     {payload, messages:[{role, content}], model} -> answer about the audit results
@@ -30,6 +31,7 @@ import numpy as np
 import pandas as pd
 
 import audit
+import kb
 import llm_report
 
 ROOT = Path(__file__).resolve().parent
@@ -182,6 +184,7 @@ def run_audit(body: dict) -> dict:
         "report_md": audit.report_markdown(results, p, thr, source),
         "metrics_csv": metrics_csv,
         "payload": payload,
+        "passages": kb.retrieve(payload),
     })
 
 
@@ -257,12 +260,15 @@ def draft(body: dict, headers: dict, caller=None) -> dict:
         raise ApiError("AI features are off: no OpenRouter API key is set on the server. "
                        "Add OPENROUTER_API_KEY in the deployment settings, or enter your own key.", 503)
     model = _model(body)
+    passages = kb.retrieve(payload)
     try:
-        text, used = (caller or _call)(llm_report.build_messages(payload), key, model)
+        text, used = (caller or _call)(llm_report.build_messages(payload, passages), key, model)
     except llm_report.LLMError as e:
         raise ApiError(str(e), 502)
+    cites = kb.check_citations(text, passages)
     return {"text": text, "model": used, "requested_model": model, "key": key_source,
-            "unverified": llm_report.unverified_numbers(text, payload)}
+            "unverified": llm_report.unverified_numbers(text, payload, passages),
+            "sources": passages, "cited": cites["used"], "unknown_citations": cites["unknown"]}
 
 
 def chat(body: dict, headers: dict, caller=None) -> dict:
@@ -283,12 +289,15 @@ def chat(body: dict, headers: dict, caller=None) -> dict:
         raise ApiError("AI features are off: no OpenRouter API key is set on the server. "
                        "Add OPENROUTER_API_KEY in the deployment settings, or enter your own key.", 503)
     model = _model(body)
+    passages = kb.retrieve_for_question(history[-1]["content"])
     try:
-        text, used = (caller or _call)(llm_report.build_chat_messages(payload, history), key, model)
+        text, used = (caller or _call)(llm_report.build_chat_messages(payload, history, passages), key, model)
     except llm_report.LLMError as e:
         raise ApiError(str(e), 502)
+    cites = kb.check_citations(text, passages)
     return {"text": text, "model": used, "requested_model": model, "key": key_source,
-            "unverified": llm_report.unverified_numbers(text, payload)}
+            "unverified": llm_report.unverified_numbers(text, payload, passages),
+            "sources": passages, "cited": cites["used"], "unknown_citations": cites["unknown"]}
 
 
 # --------------------------------------------------------------------------- dispatcher
@@ -299,6 +308,8 @@ def handle(method: str, route: str, headers: dict, body: bytes) -> tuple[int, st
     try:
         if method == "GET" and route == "models":
             return _json(200, list_models())
+        if method == "GET" and route == "kb":
+            return _json(200, {"documents": kb.documents(), "passages": [p.as_dict() for p in kb.library()]})
         if method == "GET" and route == "sample":
             return 200, "text/csv; charset=utf-8", SAMPLE_PATH.read_bytes()
         if method == "POST" and route in ("audit", "report", "chat"):

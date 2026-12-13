@@ -48,7 +48,7 @@ Rules:
 - Do not recommend adjusting scores by demographic group; recommend fixing inputs, process and oversight.
 - Groups marked as low sample must not be treated as conclusive.
 - This is not legal advice; say so once in the closing section.
-- Keep it under about 700 words.
+- Keep it under about 800 words.
 
 Use exactly these sections:
 ## Executive summary
@@ -62,6 +62,24 @@ Use exactly these sections:
 People Analytics, Line managers, AI vendor, Legal/Compliance. When is e.g. "Before ratings are final", "Within 30 days")
 ## Monitoring and governance
 (bullets, ending with the not-legal-advice note)"""
+
+GROUNDING_RULES = """
+
+Reference passages:
+You also receive numbered passages from the organisation's reference library (HR policy, rating framework,
+fairness metrics guide, remediation playbook, regulatory context). Ground the report in them:
+- Base every recommended action on one or more passages and cite them inline with their ID in square brackets,
+  e.g. "Hold a calibration panel before ratings are released [POL-4]". Put the citation in the Action cell of the table.
+- Also cite passages where they explain a finding or a requirement (e.g. the four-fifths rule, appeals).
+- Cite ONLY the IDs given below. Never invent IDs, documents, laws or quotes. If no passage supports a point, say it is
+  a suggestion and do not cite.
+- Passages describe policy and good practice; the audit data describes this company's results. Never take numbers about
+  this company's results from the passages.
+- End with a section "## Sources" listing each ID you cited, one per line, as "[ID] Document short name: section title"."""
+
+
+def format_passages(passages: list[dict]) -> str:
+    return "\n\n".join(f"[{p['id']}] {p['short']}: {p['title']}\n{p['text']}" for p in passages)
 
 
 def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float, source: str) -> dict:
@@ -112,15 +130,20 @@ Rules:
 - Use Markdown (short paragraphs, bullets or a small table) when it helps."""
 
 
-def build_chat_messages(payload: dict, history: list[dict]) -> list[dict]:
+def build_chat_messages(payload: dict, history: list[dict], passages: list[dict] | None = None) -> list[dict]:
     system = CHAT_PROMPT + "\n\nAudit data (JSON):\n```json\n" + json.dumps(payload, indent=1) + "\n```"
+    if passages:
+        system += ("\n\nRelevant passages from the organisation's reference library. When you use one, cite its ID in "
+                   "square brackets, e.g. [POL-8]. Cite only these IDs.\n\n" + format_passages(passages))
     return [{"role": "system", "content": system}] + list(history)
 
 
-def build_messages(payload: dict) -> list[dict]:
-    return [{"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": "Audit data (JSON):\n```json\n" + json.dumps(payload, indent=1) + "\n```\n\n"
-                                        "Write the report."}]
+def build_messages(payload: dict, passages: list[dict] | None = None) -> list[dict]:
+    system = SYSTEM_PROMPT + (GROUNDING_RULES if passages else "")
+    user = "Audit data (JSON):\n```json\n" + json.dumps(payload, indent=1) + "\n```\n\n"
+    if passages:
+        user += "Reference passages:\n\n" + format_passages(passages) + "\n\n"
+    return [{"role": "system", "content": system}, {"role": "user", "content": user + "Write the report."}]
 
 
 class LLMError(Exception):
@@ -201,9 +224,16 @@ def _allowed_numbers(payload: dict) -> set[float]:
     return found
 
 
-def unverified_numbers(text: str, payload: dict) -> list[str]:
-    """Numbers in the draft that do not appear in the data sent (ignores list numbers, small counts and years)."""
+_CITATION = re.compile(r"\[[A-Z]{2,6}-\d{1,2}\]")
+
+
+def unverified_numbers(text: str, payload: dict, passages: list[dict] | None = None) -> list[str]:
+    """Numbers in the draft that do not appear in the data or passages sent (ignores citation IDs, list numbers,
+    small counts and years)."""
     allowed = _allowed_numbers(payload) | {80.0, 90.0, 70.0, 60.0, 100.0, 0.8, 0.9, 4.0, 5.0, 30.0}
+    if passages:
+        allowed |= _allowed_numbers({"p": [p["text"] + " " + p["title"] for p in passages]})
+    text = _CITATION.sub(" ", text or "")
     out = []
     for m in _NUM.findall(text):
         raw = m

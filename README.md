@@ -7,23 +7,50 @@ ISB "AI in Business" ALP project, Team 1.
 ## How it works
 
 ```
-Browser (public/)                         Python API (api/index.py → webapi.py)            OpenRouter
-─────────────────                         ─────────────────────────────────────            ──────────
+Browser (public/)                         Python API (api/index.py → webapi.py)                 OpenRouter
+─────────────────                         ─────────────────────────────────────                 ──────────
 Upload CSV / sample  ── POST /api/audit ─▶ audit.py: prepare data, fairness metrics,
-Settings (groups,                          rule-based recommendations
- department, top                           ◀─ metrics, chart data, rule-based report,
- rating, threshold)                           aggregate-only LLM payload
-Charts, tables  ◀────────────────────────
-"Draft report"   ── POST /api/report ──▶ llm_report.py: fixed prompt + payload  ──────▶ chosen free model
-"Ask the model"  ── POST /api/chat ────▶ llm_report.py: chat prompt + payload   ──────▶ chosen free model
-                                          number check on the reply ◀─────────────────── text
-Model picker     ── GET  /api/models ──▶ live list of free models (fallback list if offline)
+Settings                                   rule-based recommendations
+                                           kb.py: retrieve reference passages for the findings
+Charts, tables  ◀────────────────────────  ◀─ metrics, chart data, aggregate-only payload, passages
+"Generate report" ── POST /api/report ─▶ llm_report.py: fixed prompt + payload + passages ─────▶ chosen free model
+"Ask AI"          ── POST /api/chat ───▶ chat prompt + payload (+ passages for policy questions) ▶ (falls back to
+                                          number check + citation check on the reply ◀────────── 2 others if busy)
+Report with citation chips and a verified Sources panel
 ```
 
 - **Every number is calculated by `audit.py`.** The model only writes text.
-- **Only group-level figures are sent to the model** (group sizes, rates, ratios, score gaps and the rule-based findings). No employee rows, IDs or names leave the dashboard. The page shows exactly what is sent.
-- **Every number in a model reply is checked** against the figures sent, and any that don't match are flagged for review.
+- **Only group-level figures are sent to the model**: group sizes, rates, ratios, score gaps and the rule-based findings. No employee rows, IDs or names leave the dashboard, and the page shows exactly what is sent.
+- **Recommendations are grounded in a reference library (RAG)** and cite it, e.g. `[POL-4]`.
+- **Every number and citation in a model reply is checked**: numbers against the figures and passages sent, citations against the passages retrieved. Anything that doesn't match is flagged.
 - No front-end framework or chart library: plain HTML, CSS and JavaScript, with hand-drawn SVG charts. Light and dark mode, and works on a phone.
+
+## Grounded recommendations (RAG)
+
+The remediation report doesn't rely on the model's general knowledge for what to do. It retrieves passages from a small reference library in `kb/` and must cite them.
+
+| Document | Sections | What it covers |
+|---|---|---|
+| `hr_policy.md` (sample) | POL-1 to POL-9 | AI ratings are advisory, calibration, second-level review, monitoring, what happens when adverse impact is found, appeals, data protection |
+| `rating_framework.md` | FRAME-1 to FRAME-4 | How the overall score and bands are built; where judgement (and bias) enters |
+| `fairness_metrics_guide.md` | FAIR-1 to FAIR-6 | Impact ratio and the four-fifths rule, parity, equalised odds, AI vs manager gaps, small groups, limits |
+| `remediation_playbook.md` (sample) | PLAY-1 to PLAY-9 | Calibration, proxy audits, criteria and evidence, human checks, vendor, monitoring, communication |
+| `regulatory_context.md` | REG-1 to REG-4 | EU AI Act, NYC Local Law 144, India's DPDP Act 2023, good practice (background only, not legal advice) |
+
+The HR policy and playbook are **sample documents written for this demonstration**; an organisation replaces them with its own. Add or edit a Markdown file in `kb/` with sections headed `## [ID] Title` and the dashboard picks it up.
+
+**How retrieval works**
+
+1. **Chunking:** each document is split into its numbered sections (32 passages).
+2. **Queries from the findings:** `kb.queries_for()` turns the audit results into questions. For example, a flagged age group asks about tenure and promotion-history proxies; a true-positive-rate gap asks about second-level review; a negative AI−manager score gap asks how to read AI vs manager gaps. Calibration, the adverse-impact policy, monitoring, the vendor and appeals are always asked.
+3. **Ranking:** BM25 keyword search (in `kb.py`, no external service). Each question contributes its best passage first, so every finding is covered, then the remaining slots go by score, up to 10 passages (about 900 tokens).
+4. **Generation:** the passages go to the model with the audit figures. The prompt requires a citation for every recommended action, allows only the given IDs, and forbids taking company results from the passages.
+5. **Verification:** citations are checked against the passages retrieved, and unknown ones are flagged. Numbers taken from passages (such as "15 working days") are allowed, and everything else must match the audit figures.
+6. **Display:** citations become chips with a hover preview and link to a **Sources** panel listing each cited passage and why it was retrieved.
+
+The assistant uses the same library for policy questions ("Can employees appeal their rating?") when a passage matches well.
+
+**Why BM25 and not embeddings:** the library is a few dozen short passages with distinctive HR vocabulary, so keyword ranking is accurate enough, fully explainable, free and instant. Embeddings and a vector database would add cost and a dependency without improving results at this size. The audit figures themselves are **not** retrieved: they are small enough to send in full, and retrieval could drop a group.
 
 ## What it shows
 
@@ -96,12 +123,13 @@ Bands follow the performance template: 90+ Outstanding, 80–89 Exceeds Expectat
 ```
 public/index.html, app.js, style.css   Web dashboard (no build step, no libraries)
 api/index.py                           Vercel entry point: routes /api/* to webapi.py
-webapi.py                              API: audit, report, chat, models, sample
+webapi.py                              API: audit, report, chat, models, sample, kb
+kb.py, kb/                             Reference library and BM25 retrieval for grounded reports (RAG)
 audit.py                               Metrics, recommendations and rule-based report (pandas only)
 llm_report.py                          Prompts, OpenRouter client and the number check
 dev_server.py                          Local server: same page and API on http://localhost:8000
 data/sample_performance_ratings.csv    Synthetic sample data
-tests/test_webapi.py                   Tests (no network needed)
+tests/                                 Tests for the API and retrieval (no network needed)
 vercel.json, requirements.txt          Deployment (only pandas and numpy are installed)
 streamlit_app/                         Earlier Streamlit version, kept as a fallback
 .devcontainer/                         GitHub Codespaces setup

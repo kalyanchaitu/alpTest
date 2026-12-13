@@ -401,3 +401,31 @@ legend + * { clear: both; }
   .drawer { top: auto; height: 82vh; left: 8px; right: 8px; bottom: 8px; width: auto; }
 }
 @media print { .side, .top, .drawer, .askbar, .suggest, .page-head .row, details.card { display: none !important; } .app { display: block; } .content { padding: 0; } }
+
+/* citations & sources (RAG) */
+.cite { display: inline-flex; align-items: center; height: 19px; padding: 0 6px; margin: 0 1px; border-radius: 6px; border: 0; vertical-align: 1px;
+  background: var(--accent-soft); color: var(--accent); font: 600 11px ui-monospace, "SF Mono", Menlo, monospace; cursor: pointer; white-space: nowrap; }
+.cite:hover { background: var(--accent); color: var(--accent-ink); }
+.cite.static { cursor: default; flex: none; }
+.cite.static:hover { background: var(--accent-soft); color: var(--accent); }
+.cite.bad { background: var(--bad-bg); color: var(--bad); }
+.sources { border-top: 1px solid var(--border); padding: 20px 40px 28px; background: var(--side); }
+.src-title { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; flex-wrap: wrap; }
+.src-title h2 { font-size: 15px; }
+.src-item { padding: 12px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg); margin-top: 10px; transition: box-shadow .3s, border-color .3s; }
+.src-item.flash { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+.src-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 13.5px; }
+.src-item p { color: var(--ink-2); font-size: 13.5px; margin-top: 6px; line-height: 1.6; max-width: 90ch; }
+.src-why { font-size: 12px; color: var(--ink-3); margin-top: 6px; }
+.src-more { margin-top: 14px; }
+.src-more summary { font-size: 13px; color: var(--ink-2); }
+.sub-h { font-size: 13px; font-weight: 600; margin: 18px 0 8px; }
+.ctx { display: flex; flex-direction: column; gap: 6px; }
+.ctx-item { display: flex; gap: 10px; align-items: flex-start; background: var(--bg); border: 1px solid var(--border); border-radius: 9px; padding: 9px 12px; font-size: 13px; }
+.lib { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-top: 14px; }
+.lib-doc { background: var(--bg); border: 1px solid var(--border); border-radius: 11px; padding: 14px 16px; }
+.lib-title { font-weight: 600; }
+.lib-doc ul { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--ink-2); }
+.lib-doc li { display: flex; gap: 8px; align-items: center; }
+#library summary .muted, details.card summary .muted { font-weight: 400; }
+@media (max-width: 860px) { .sources { padding: 16px 18px 20px; } }

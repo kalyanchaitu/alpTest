@@ -135,8 +135,16 @@
         <div id="draft-out"></div>
         <details class="card quiet">
           <summary>What the AI receives</summary>
-          <p class="card-sub">Only these group-level figures are sent. No names, IDs or individual ratings leave the dashboard, and every number in the AI's reply is checked against them.</p>
+          <p class="card-sub">Two things are sent: the group-level audit figures, and the reference passages retrieved for these findings. No names, IDs or individual ratings leave the dashboard. Every number and citation in the AI's reply is checked against what was sent.</p>
+          <h3 class="sub-h">Retrieved passages <span class="muted" id="ctx-count"></span></h3>
+          <div id="ctx-passages" class="ctx"></div>
+          <h3 class="sub-h">Audit figures</h3>
           <pre id="sent-out" class="json"></pre>
+        </details>
+        <details class="card quiet" id="library">
+          <summary>Reference library <span class="muted" id="lib-count"></span></summary>
+          <p class="card-sub">The AI grounds its recommendations in these documents and cites them by section. The library is searched with BM25 keyword retrieval; replace the sample policy and playbook with your organisation's own.</p>
+          <div id="lib-docs" class="lib"></div>
         </details>
         <p class="disclaimer">A gap between groups is a reason to investigate, not proof of discrimination. This report is not legal advice.</p>
       </section>
