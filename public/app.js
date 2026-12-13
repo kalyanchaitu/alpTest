@@ -1,6 +1,5 @@
-/* Rating fairness audit — front end.
-   All numbers come from the Python API (/api/audit). This file turns them into plain language and charts,
-   and talks to /api/report and /api/chat. */
+/* Rating Fairness Audit — front end.
+   All numbers come from the Python API (/api/audit). This file renders them and talks to /api/report and /api/chat. */
 "use strict";
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -10,19 +9,19 @@ const pct = (x, d = 0) => (x == null ? "—" : (x * 100).toFixed(d) + "%");
 const r2 = (x) => (x == null ? "—" : x.toFixed(2));
 const pts = (x) => (x == null ? "—" : (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(1) + " pts");
 const label = (s) => String(s).replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
-const STATUS = { bad: "Below threshold", warn: "Close to threshold", ok: "Fair", small: "Too few people" };
+const STATUS = { bad: "Adverse impact", warn: "Monitor", ok: "Within threshold", small: "Low sample" };
 const BAND_VARS = { "Outstanding": "--b-out", "Exceeds Expectations": "--b-exc", "Meets Expectations": "--b-meets",
   "Needs Improvement": "--b-ni", "Unsatisfactory": "--b-uns" };
 const BAND_SHORT = { "Outstanding": "Outstanding", "Exceeds Expectations": "Exceeds", "Meets Expectations": "Meets",
   "Needs Improvement": "Needs improvement", "Unsatisfactory": "Unsatisfactory" };
 const ICON = {
-  bad: `<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M8 1.5 15 14H1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 6v3.5M8 11.5v.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
-  warn: `<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.5V9M8 11v.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
-  ok: `<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m5 8.2 2 2 4-4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  bad: `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 1.5 15 14H1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 6v3.5M8 11.5v.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  warn: `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.5V9M8 11v.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
+  ok: `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m5 8.2 2 2 4-4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
 };
 
-const state = { csv: null, name: null, dims: null, top: "Exceeds or Outstanding", thr: 0.8, dept: "All",
-  data: null, activeDim: 0, models: null, model: null, draft: null, chat: [], busy: false };
+const state = { loaded: false, csv: null, name: null, dims: null, top: "Exceeds or Outstanding", thr: 0.8, dept: "All",
+  data: null, view: "overview", activeDim: 0, models: null, model: null, draft: null, chat: [], busy: false };
 let runTimer = null, runSeq = 0;
 
 /* ------------------------------------------------------------------ API */
@@ -43,17 +42,33 @@ async function run() {
   try {
     const data = await api("audit", { csv: state.csv, name: state.name, dims: state.dims, top: state.top, thr: state.thr, dept: state.dept });
     if (seq !== runSeq) return;
-    state.data = data; state.dims = data.settings.dims;
+    state.data = data; state.dims = data.settings.dims; state.loaded = true;
     if (state.activeDim >= data.dims.length) state.activeDim = 0;
     showError("");
     renderAll();
   } catch (e) {
-    if (seq === runSeq) { showError(e.message); if (!state.data) $("#status").innerHTML = "Could not run the audit"; }
+    if (seq === runSeq) showError(e.message);
   } finally {
     if (seq === runSeq) document.body.classList.remove("loading");
   }
 }
 function showError(msg) { const el = $("#error"); el.hidden = !msg; el.textContent = msg; }
+
+/* ------------------------------------------------------------------ routing */
+function route() {
+  const want = (location.hash || "#overview").slice(1);
+  state.view = ["overview", "groups", "report"].includes(want) ? want : "overview";
+  const show = state.loaded ? state.view : "empty";
+  ["empty", "overview", "groups", "report"].forEach((v) => { $(`#view-${v}`).hidden = v !== show; });
+  $$("#nav .nav-item").forEach((a) => { a.classList.toggle("active", state.loaded && a.dataset.view === show); a.classList.toggle("disabled", !state.loaded); a.setAttribute("aria-current", a.dataset.view === show ? "page" : "false"); });
+  $("#top-actions").hidden = !state.loaded;
+  $("#open-settings").classList.toggle("disabled", !state.loaded);
+  $("#source-card").hidden = !state.loaded;
+  $("#crumb").textContent = state.loaded ? `${datasetName()}${state.view === "overview" ? "" : " / " + { groups: "Group analysis", report: "Remediation report" }[state.view]}` : "New audit";
+  window.scrollTo(0, 0);
+}
+function go(view) { if (location.hash !== "#" + view) location.hash = view; else route(); }
+function datasetName() { return state.csv ? state.name : "Sample dataset"; }
 
 /* ------------------------------------------------------------------ plain language */
 function who(dim, g, cap = true) {
@@ -67,127 +82,127 @@ function who(dim, g, cap = true) {
   return cap ? s[0].toUpperCase() + s.slice(1) : s;
 }
 function joinAnd(xs) { return xs.length <= 1 ? (xs[0] || "") : xs.slice(0, -1).join(", ") + " and " + xs[xs.length - 1]; }
-
 function issues() {
   const d = state.data, out = [];
-  d.dims.forEach((r) => {
+  d.dims.forEach((r, di) => {
     const ref = r.groups.find((x) => x.group === r.reference);
-    r.groups.filter((g) => g.n >= d.options.min_n && (g.status === "bad" || g.status === "warn"))
-      .forEach((g) => out.push({ r, g, ref, level: g.status }));
+    r.groups.filter((g) => g.n >= d.options.min_n && (g.status === "bad" || g.status === "warn")).forEach((g) => out.push({ r, di, g, ref, level: g.status }));
   });
   return out.sort((a, b) => a.g.impact_ratio - b.g.impact_ratio);
 }
-
-function explain(it) {
-  const d = state.data, { r, g, ref } = it;
-  const less = Math.round((1 - g.impact_ratio) * 100);
-  const title = `${who(r.dim, g.group)} get top AI ratings ${less}% less often than ${who(r.dim, ref.group, false)}.`;
-  const parts = [`The AI rated ${pct(g.selection_rate)} of them ${d.settings.top.toLowerCase()}, against ${pct(ref.selection_rate)} of ${who(r.dim, ref.group, false)}.`];
-  let tag = "";
-  if (d.has_truth && ref.mgmt_rate) {
-    const m = g.mgmt_rate / ref.mgmt_rate;
-    if (m >= 0.9) { parts.push(`Their managers rated them about the same (${pct(g.mgmt_rate)} vs ${pct(ref.mgmt_rate)}), so the gap comes from the AI.`); tag = "Gap comes from the AI"; }
-    else { parts.push(`Managers also rated them lower (${pct(g.mgmt_rate)} vs ${pct(ref.mgmt_rate)}), so check the managers' ratings as well as the AI.`); tag = "AI and managers both rate lower"; }
-  }
-  if (d.has_scores && g.score_gap != null && g.score_gap <= -1) parts.push(`On average the AI scores them ${Math.abs(g.score_gap).toFixed(1)} points below their managers.`);
-  return { title, body: parts.join(" "), tag };
+function source(it) {
+  const d = state.data, { g, ref } = it;
+  if (!d.has_truth || !ref.mgmt_rate) return { key: "unknown", text: "No manager benchmark" };
+  return g.mgmt_rate / ref.mgmt_rate >= 0.9 ? { key: "ai", text: "AI only" } : { key: "both", text: "AI and managers" };
 }
 
 /* ------------------------------------------------------------------ render */
 function renderAll() {
-  renderVerdict();
-  renderFindings();
+  renderShell();
+  renderOverview();
   renderTabs();
-  renderDim();
-  renderReportStatic();
+  renderGroups();
+  $("#sent-out").textContent = JSON.stringify(state.data.payload, null, 2);
   renderSettings();
   renderChips();
-  if (state.draft && !state.draft.error && state.draft.sig !== sig()) { state.draft.stale = true; renderDraft(); }
+  if (state.draft && !state.draft.error && state.draft.sig !== sig()) state.draft.stale = true;
+  renderDraft();
+  route();
+}
+function renderShell() {
+  const d = state.data;
+  $("#source-name").textContent = datasetName();
+  $("#source-meta").textContent = `${d.employees.toLocaleString()} employees${d.settings.dept !== "All" ? ", " + d.settings.dept : ""}`;
 }
 
-function renderVerdict() {
-  const d = state.data, list = issues(), bad = list.filter((x) => x.level === "bad"), warn = list.filter((x) => x.level === "warn");
-  const st = $("#status");
-  if (bad.length) {
-    st.className = "status bad"; st.innerHTML = `${ICON.bad} Possible bias found`;
-    const names = [...new Map(bad.map((x) => [x.r.dim + x.g.group, who(x.r.dim, x.g.group, false)])).values()];
-    $("#headline").textContent = `The AI gives ${joinAnd(names)} fewer top ratings than other employees.`;
-  } else if (warn.length) {
-    st.className = "status warn"; st.innerHTML = `${ICON.warn} Close to the line`;
-    $("#headline").textContent = `No group fails the fairness test, but ${warn.length === 1 ? "one group is" : warn.length + " groups are"} close.`;
-  } else {
-    st.className = "status ok"; st.innerHTML = `${ICON.ok} No bias found`;
-    $("#headline").textContent = "The AI gives top ratings to every group at a similar rate.";
-  }
+function renderOverview() {
+  const d = state.data, o = d.overall, list = issues(), bad = list.filter((x) => x.level === "bad"), warn = list.filter((x) => x.level === "warn");
   const dims = joinAnd(d.dims.map((r) => label(r.dim).toLowerCase()));
-  const src = state.csv ? `${esc(state.name)}` : "the sample data";
-  $("#scope").innerHTML = `Based on ${d.employees.toLocaleString()} employees in ${src}${d.settings.dept !== "All" ? `, ${esc(d.settings.dept)} only` : ""}, comparing ${esc(dims)}. A top rating means ${esc(d.settings.top.toLowerCase())}. <button type="button" id="scope-change">Change</button>`;
-  $("#scope-change").onclick = openSettings;
+  $("#scope").innerHTML = `${d.employees.toLocaleString()} employees compared by ${esc(dims)}${d.settings.dept !== "All" ? `, ${esc(d.settings.dept)} only` : ""}. Top rating means ${esc(d.settings.top.toLowerCase())}. <button type="button" id="scope-edit">Edit settings</button>`;
+  $("#scope-edit").onclick = openSettings;
+
+  let cls, lab, title;
+  if (bad.length) {
+    cls = "bad"; lab = "Possible bias found";
+    const names = [...new Map(bad.map((x) => [x.r.dim + x.g.group, who(x.r.dim, x.g.group, false)])).values()];
+    title = `The AI gives ${joinAnd(names)} fewer top ratings than other employees.`;
+  } else if (warn.length) { cls = "warn"; lab = "Monitor"; title = `No group fails the four-fifths test, but ${warn.length === 1 ? "one group is" : warn.length + " groups are"} close to the line.`; }
+  else { cls = "ok"; lab = "No bias found"; title = "The AI gives top ratings to every group at a similar rate."; }
+  $("#verdict").className = "verdict " + cls;
+  $("#verdict").innerHTML = `<span class="ic">${ICON[cls]}</span><div><div class="v-label">${lab}</div><div class="v-title">${esc(title)}</div></div>`;
+
+  const gap = d.has_truth ? (o.ai_top_rate - o.mgmt_top_rate) * 100 : null;
+  const tiles = [
+    { l: "Employees audited", v: d.employees.toLocaleString(), n: `${o.dimensions} dimension${o.dimensions > 1 ? "s" : ""}, ${d.dims.reduce((a, r) => a + r.groups.length, 0)} groups` },
+    { l: "Groups flagged", v: `${bad.length}`, n: warn.length ? `<span class="dot warn"></span>${warn.length} more to monitor` : `<span class="dot ok"></span>None close to the line` },
+    { l: "Lowest impact ratio", v: r2(o.worst_di), n: `${esc(o.worst_group)}, ${esc(o.worst_dim.toLowerCase())}. Threshold ${d.settings.thr.toFixed(2)}` },
+    d.has_truth ? { l: "Top ratings, AI vs managers", v: `${pct(o.ai_top_rate, 1)}`, n: `Managers ${pct(o.mgmt_top_rate, 1)} (${gap >= 0 ? "+" : "−"}${Math.abs(gap).toFixed(1)} points)` }
+      : { l: "Top ratings by AI", v: pct(o.ai_top_rate, 1), n: "No manager benchmark in file" },
+  ];
+  $("#kpis").innerHTML = tiles.map((t) => `<div class="kpi"><div class="k-label">${t.l}</div><div class="k-value">${t.v}</div><div class="k-note">${t.n}</div></div>`).join("");
+
+  $("#flag-count").textContent = list.length ? `${list.length} group${list.length > 1 ? "s" : ""}` : "";
+  $("#flagged").innerHTML = list.length ? `<div class="table-wrap"><table class="data flag-table">
+      <thead><tr><th>Status</th><th>Group</th><th>Finding</th><th>Top-rating rate vs reference</th><th>Source of gap</th><th></th></tr></thead>
+      <tbody>${list.map((it) => {
+        const less = Math.round((1 - it.g.impact_ratio) * 100), s = source(it);
+        return `<tr>
+          <td><span class="badge ${it.level}"><span class="dot ${it.level}"></span>${it.level === "bad" ? "Adverse impact" : "Monitor"}</span></td>
+          <td><div class="f-group">${esc(it.g.group)}</div><div class="f-dim">${esc(label(it.r.dim))}, ${it.g.n} people</div></td>
+          <td class="f-text"><b>${less}% fewer top ratings</b> than ${esc(who(it.r.dim, it.ref.group, false))} (impact ratio ${r2(it.g.impact_ratio)})${d.has_scores && it.g.score_gap <= -1 ? `. AI scores them ${Math.abs(it.g.score_gap).toFixed(1)} points below managers` : ""}.</td>
+          <td class="bars2">${miniBars(it)}</td>
+          <td class="src">${s.text}</td>
+          <td class="num"><button type="button" class="link-btn" data-dim="${it.di}">Analyse</button></td></tr>`;
+      }).join("")}</tbody></table></div>` : `<p class="empty-row">No group is below or close to the threshold.</p>`;
+  $$("#flagged [data-dim]").forEach((b) => b.onclick = () => { state.activeDim = +b.dataset.dim; renderTabs(); renderGroups(); go("groups"); });
+
+  $("#matrix").innerHTML = `<div class="matrix">${d.dims.map((r) => `<div class="mrow"><div class="mdim">${esc(label(r.dim))}</div><div class="mcells">${r.groups.map((g) => `
+      <div class="mcell ${g.status}" data-tip="${esc(tipGroup(r, g))}">
+        <div class="mg"><span>${esc(g.group)}${g.group === r.reference ? " (ref.)" : ""}</span><span class="dot ${g.status}"></span></div>
+        <div class="mv">${r2(g.impact_ratio)}</div><div class="ms">${pct(g.selection_rate, 1)} rated top</div></div>`).join("")}</div></div>`).join("")}</div>
+    <div class="legend"><span><span class="dot bad"></span>Below ${d.settings.thr.toFixed(2)}: adverse impact</span><span><span class="dot warn"></span>${d.settings.thr.toFixed(2)} to 0.90: monitor</span><span><span class="dot ok"></span>0.90 or above</span><span><span class="dot small"></span>Fewer than ${d.options.min_n} people</span></div>`;
 }
 
-function renderFindings() {
-  const list = issues(), bad = list.filter((x) => x.level === "bad"), warn = list.filter((x) => x.level === "warn");
-  $("#affected-block").hidden = !bad.length && !warn.length;
-  const shown = bad.length ? bad : warn;
-  $("#findings").innerHTML = shown.map((it) => {
-    const e = explain(it);
-    return `<li class="finding ${it.level}">
-      <div><h3>${esc(e.title)}</h3><p>${esc(e.body)}</p></div>
-      <div class="mini">${miniChart(it)}</div></li>`;
-  }).join("");
-  $("#watch").innerHTML = bad.length && warn.length
-    ? `Also worth watching: ${esc(joinAnd(warn.map((x) => `${who(x.r.dim, x.g.group, false)} (${Math.round((1 - x.g.impact_ratio) * 100)}% fewer top ratings)`)))}. They are within the threshold but close to it.`
-    : "";
-}
-
-function miniChart(it) {
-  const d = state.data, { r, g, ref } = it, W = 260, LAB = 74, bh = 9, gap = 3;
-  const rows = [["AI", "selection_rate", "--ai"]];
-  if (d.has_truth) rows.push(["Managers", "mgmt_rate", "--mgr"]);
-  const max = Math.max(...rows.flatMap(([, k]) => [g[k], ref[k]]), 0.01) * 1.15;
-  const sx = (v) => ((W - LAB - 40) * v) / max;
-  let s = "", y = 4;
-  rows.forEach(([name, k, c]) => {
-    s += `<text x="0" y="${y + bh + 1}" dominant-baseline="middle" class="ink">${name}</text>`;
-    s += `<rect x="${LAB}" y="${y}" width="${Math.max(1, sx(g[k]))}" height="${bh}" rx="3" style="fill:var(${c})"><title>${esc(g.group)}: ${pct(g[k])}</title></rect>`;
-    s += `<text x="${LAB + sx(g[k]) + 5}" y="${y + bh / 2}" dominant-baseline="middle" class="ink">${pct(g[k])}</text>`;
-    s += `<rect x="${LAB}" y="${y + bh + gap}" width="${Math.max(1, sx(ref[k]))}" height="${bh}" rx="3" style="fill:var(--ref)"><title>${esc(ref.group)}: ${pct(ref[k])}</title></rect>`;
-    s += `<text x="${LAB + sx(ref[k]) + 5}" y="${y + bh + gap + bh / 2}" dominant-baseline="middle">${pct(ref[k])}</text>`;
-    y += 2 * bh + gap + 14;
+function miniBars(it) {
+  const d = state.data, { g, ref } = it, W = 190, LAB = 0, bh = 9, gap = 3;
+  const rows = [["selection_rate", "--ai", "AI"]];
+  if (d.has_truth) rows.push(["mgmt_rate", "--mgr", "Managers"]);
+  const max = Math.max(...rows.flatMap(([k]) => [g[k], ref[k]]), 0.01) * 1.25, sx = (v) => ((W - 38) * v) / max;
+  let s = "", y = 1;
+  rows.forEach(([k, c, name]) => {
+    const tip = esc(`<b>${name}</b><br>${g.group}: ${pct(g[k], 1)}<br>${ref.group}: ${pct(ref[k], 1)}`);
+    s += `<rect x="${LAB}" y="${y}" width="${Math.max(1, sx(g[k]))}" height="${bh}" rx="2" style="fill:var(${c})" data-tip="${tip}"/><text x="${sx(g[k]) + 4}" y="${y + bh / 2}" dominant-baseline="middle" class="ink">${pct(g[k])}</text>`;
+    s += `<rect x="${LAB}" y="${y + bh + gap}" width="${Math.max(1, sx(ref[k]))}" height="${bh}" rx="2" style="fill:var(--ref)" data-tip="${tip}"/><text x="${sx(ref[k]) + 4}" y="${y + bh + gap + bh / 2}" dominant-baseline="middle">${pct(ref[k])}</text>`;
+    y += 2 * bh + gap + 10;
   });
-  return `<svg viewBox="0 0 ${W} ${y + 4}" role="img" aria-label="Top-rating rates: ${esc(g.group)} compared with ${esc(ref.group)}">${s}</svg>
-    <p class="hint" style="margin-top:4px">Coloured bar: ${esc(g.group)}. Grey bar: ${esc(ref.group)}.</p>`;
+  return `<svg viewBox="0 0 ${W} ${y - 8}" role="img" aria-label="${esc(g.group)} vs ${esc(ref.group)}: AI ${pct(g.selection_rate)} vs ${pct(ref.selection_rate)}">${s}</svg>`;
 }
 
 function renderTabs() {
   $("#dim-tabs").innerHTML = state.data.dims.map((r, i) => `<button role="tab" aria-selected="${i === state.activeDim}" data-i="${i}">
-    ${r.status === "bad" || r.status === "warn" ? `<span class="dot ${r.status}" aria-label="${STATUS[r.status]}"></span>` : ""}${esc(label(r.dim))}</button>`).join("");
+    ${r.status === "bad" || r.status === "warn" ? `<span class="dot ${r.status}"></span>` : ""}${esc(label(r.dim))}</button>`).join("");
 }
-
-function renderDim() {
+function renderGroups() {
   const d = state.data, r = d.dims[state.activeDim];
   if (!r) return;
-  const ref = r.groups.find((x) => x.group === r.reference);
-  const flagged = r.groups.filter((g) => g.status === "bad");
-  const read = flagged.length
+  const ref = r.groups.find((x) => x.group === r.reference), flagged = r.groups.filter((g) => g.status === "bad");
+  $("#readout").textContent = flagged.length
     ? `${joinAnd(flagged.map((g) => who(r.dim, g.group)))} fall left of the dashed line: they get top AI ratings less than ${Math.round(d.settings.thr * 100)}% as often as ${who(r.dim, ref.group, false)}.`
     : `Every group is right of the dashed line, so no group fails the four-fifths test for ${label(r.dim).toLowerCase()}.`;
-  $("#dim-chart").innerHTML = `<div class="chart">${chartRates(r, 820, true)}</div><p class="readout">${esc(read)}</p>`;
+  $("#dim-chart").innerHTML = `<div class="chart">${chartRates(r, 1000, true)}</div>`;
   const pool = r.groups.filter((x) => x.n >= d.options.min_n);
   const lo = d.has_scores && (pool.length ? pool : r.groups).reduce((a, b) => (b.score_gap < a.score_gap ? b : a));
-  $("#dim-detail").innerHTML = `
-    <div class="metrics">
-      <div><div class="label">Lowest impact ratio</div><div class="value">${r2(r.worst_di)}</div><div class="label">${esc(r.worst_group)}</div></div>
-      <div><div class="label">Parity difference</div><div class="value">${pct(r.dpd, 1)}</div><div class="label">highest minus lowest rate</div></div>
-      <div><div class="label">Equalised odds difference</div><div class="value">${pct(r.eod, 1)}</div><div class="label">largest error-rate gap</div></div>
-      <div><div class="label">Largest AI under-scoring</div><div class="value">${lo ? pts(lo.score_gap) : "—"}</div><div class="label">${lo ? esc(lo.group) : "needs both scores"}</div></div>
-    </div>
-    <div class="charts">
-      <div class="chart">${chartOdds(r, 460)}</div>
-      <div class="chart">${chartGap(r, 460)}</div>
-      <div class="chart">${chartMix(r, 460)}</div>
-    </div>
-    <div class="table-wrap">${tableDim(r)}</div>`;
+  const tiles = [
+    { l: "Lowest impact ratio", v: r2(r.worst_di), n: `<span class="dot ${r.status}"></span>${esc(r.worst_group)}` },
+    { l: "Parity difference", v: pct(r.dpd, 1), n: "Highest minus lowest top-rating rate" },
+    { l: "Equalised odds difference", v: pct(r.eod, 1), n: d.has_truth ? "Largest gap in agreement with managers" : "Needs a manager benchmark" },
+    { l: "Largest AI under-scoring", v: lo ? pts(lo.score_gap) : "—", n: lo ? esc(lo.group) : "Needs both scores" },
+  ];
+  $("#dim-metrics").innerHTML = tiles.map((t) => `<div class="kpi"><div class="k-label">${t.l}</div><div class="k-value">${t.v}</div><div class="k-note">${t.n}</div></div>`).join("");
+  $("#p-odds").innerHTML = `<div class="chart">${chartOdds(r, 470)}</div>`;
+  $("#p-gap").innerHTML = `<div class="chart">${chartGap(r, 470)}</div>`;
+  $("#p-mix").innerHTML = `<div class="chart">${chartMix(r, 1000)}</div>`;
+  $("#dim-table").innerHTML = `<div class="table-wrap">${tableDim(r)}</div>`;
 }
 
 /* ---- charts (hand-drawn SVG, no libraries) */
@@ -320,24 +335,22 @@ function tableDim(r) {
 }
 
 /* ------------------------------------------------------------------ report */
-function renderReportStatic() { $("#sent-out").textContent = JSON.stringify(state.data.payload, null, 2); }
 function sig() { return state.data ? JSON.stringify(state.data.payload) : ""; }
 function modelName(id) { const m = state.models && state.models.models.find((x) => x.id === id); return m ? m.name.replace(/\s*\(free\)/i, "") : id; }
-
 function rulesHtml() {
   const d = state.data;
   return `<h2>Summary</h2><p>${esc(d.summary)}</p>
-    ${d.recommendations.map((x) => `<div class="rec ${x.priority}"><h3><span class="pri">${x.priority} priority</span>${esc(x.title)}</h3>
+    ${d.recommendations.map((x) => `<div class="rec ${x.priority}"><h3><span class="badge ${x.priority === "High" ? "bad" : x.priority === "Medium" ? "warn" : "small"}">${x.priority}</span>${esc(x.title)}</h3>
       <p>${esc(x.finding)}</p><ul>${x.actions.map((a) => `<li>${esc(a)}</li>`).join("")}</ul></div>`).join("")}
-    <h2>Method</h2><p class="muted">${esc(d.method)}</p>`;
+    <h2>Method</h2><p>${esc(d.method)}</p>`;
 }
-
 async function draftReport() {
   if (!state.data || state.busy) return;
+  go("report");
   const btn = $("#draft-btn"), status = $("#draft-status");
-  state.busy = true; btn.disabled = true; state.draft = null; $("#draft-out").innerHTML = "";
+  state.busy = true; btn.disabled = true; $("#go-report").disabled = true; state.draft = null; renderDraft();
   const t0 = Date.now();
-  const tick = () => { status.innerHTML = `<span class="spin"></span> Writing with ${esc(modelName(state.model))}… ${Math.round((Date.now() - t0) / 1000)} s`; };
+  const tick = () => { status.hidden = false; status.innerHTML = `<span class="spin"></span>Generating with ${esc(modelName(state.model))}. Free models can take up to a minute (${Math.round((Date.now() - t0) / 1000)} s).`; };
   tick(); const timer = setInterval(tick, 1000);
   try {
     const res = await api("report", { payload: state.data.payload, model: state.model });
@@ -345,30 +358,33 @@ async function draftReport() {
   } catch (e) {
     state.draft = { error: e.message };
   } finally {
-    clearInterval(timer); status.textContent = ""; state.busy = false; btn.disabled = false;
+    clearInterval(timer); status.hidden = true; state.busy = false; btn.disabled = false; $("#go-report").disabled = false;
     renderDraft();
   }
 }
-
 function renderDraft() {
   const el = $("#draft-out"), dr = state.draft;
-  if (!dr) { el.innerHTML = ""; return; }
-  if (dr.error) {
-    el.innerHTML = `<div class="notice warn">${esc(dr.error)} Here is the standard report instead.</div><div class="report-doc doc">${rulesHtml()}</div>`;
+  if (!state.data) return;
+  if (!dr) {
+    el.innerHTML = state.busy ? "" : `<div class="report"><div class="report-empty"><h2>No AI report yet</h2><p>Generate a narrative report from the audit figures, or download the standard report.</p></div></div>`;
     return;
   }
-  const used = dr.model !== dr.requested_model ? ` (${esc(modelName(dr.requested_model))} was busy, so another free model answered)` : "";
-  el.innerHTML = `${dr.stale ? `<div class="notice warn">The settings changed since this report was written. Write it again to match the figures on screen.</div>` : ""}
-    ${dr.unverified.length ? `<div class="notice warn">Check these numbers before sharing: ${dr.unverified.map(esc).join(", ")}. They don't match the audit figures.</div>` : ""}
-    <div class="report-doc doc">${md(dr.text)}</div>
-    <div class="report-meta"><span>Written by ${esc(modelName(dr.model))}${used}. Review it before sharing.</span>
-      <button type="button" class="btn small-btn" id="dl-draft">Download (.md)</button>
-      <button type="button" class="btn small-btn" id="copy-draft">Copy text</button></div>`;
-  $("#dl-draft").onclick = () => download("bias_audit_report.md", `${dr.text}\n\n---\n*Written by ${dr.model} via OpenRouter from the audit figures on ${dr.at.toISOString().slice(0, 10)}. Reviewed by: ______*\n`, "text/markdown");
+  if (dr.error) {
+    el.innerHTML = `<div class="alert warn">${esc(dr.error)} The standard report is shown instead.</div>
+      <div class="report"><div class="report-bar"><span class="meta">Standard report, generated from fixed rules</span></div><div class="report-body doc">${rulesHtml()}</div></div>`;
+    return;
+  }
+  const used = dr.model !== dr.requested_model ? `. ${esc(modelName(dr.requested_model))} was busy, so another free model answered` : "";
+  el.innerHTML = `${dr.stale ? `<div class="alert warn">The audit settings changed after this report was generated. Generate it again to match the current figures.</div>` : ""}
+    ${dr.unverified.length ? `<div class="alert warn">Check these numbers before sharing: ${dr.unverified.map(esc).join(", ")}. They don't match the audit figures.</div>` : ""}
+    <div class="report"><div class="report-bar"><span class="meta">Generated by ${esc(modelName(dr.model))} on ${dr.at.toLocaleString()}${used}. Review before sharing.</span>
+      <div class="row"><button type="button" class="btn sm" id="copy-draft">Copy</button><button type="button" class="btn sm" id="dl-draft">Download .md</button></div></div>
+      <div class="report-body doc">${md(dr.text)}</div></div>`;
+  $("#dl-draft").onclick = () => download("bias_audit_report.md", `${dr.text}\n\n---\n*Generated by ${dr.model} via OpenRouter from the audit figures on ${dr.at.toISOString().slice(0, 10)}. Reviewed by: ______*\n`, "text/markdown");
   $("#copy-draft").onclick = async (e) => { try { await navigator.clipboard.writeText(dr.text); e.target.textContent = "Copied"; } catch { e.target.textContent = "Copy failed"; } };
 }
 
-/* ------------------------------------------------------------------ chat */
+/* ------------------------------------------------------------------ assistant */
 function renderChips() {
   const d = state.data, worst = issues()[0];
   const qs = [
@@ -382,10 +398,10 @@ function renderChips() {
 function renderChat() {
   $("#chat").innerHTML = state.chat.map((m) => m.role === "user" ? `<div class="msg user">${esc(m.content)}</div>`
     : m.error ? `<div class="msg err">${esc(m.content)}</div>`
-    : m.pending ? `<div class="msg assistant"><span class="spin"></span> Thinking…</div>`
+    : m.pending ? `<div class="msg assistant"><span class="spin"></span></div>`
     : `<div class="msg assistant"><div class="doc">${md(m.content)}</div><div class="meta">${esc(modelName(m.model))}${m.unverified && m.unverified.length ? `. Check these numbers: ${m.unverified.map(esc).join(", ")}` : ""}</div></div>`).join("");
   const c = $("#chat"); c.scrollTop = c.scrollHeight;
-  renderChips();
+  if (state.data) renderChips();
 }
 async function ask(q) {
   q = q.trim();
@@ -403,15 +419,14 @@ async function ask(q) {
     state.busy = false; $("#chat-send").disabled = false; renderChat();
   }
 }
-function openChat() { $("#chat-panel").hidden = false; $("#open-chat").hidden = true; $("#chat-input").focus(); }
-function closeChat() { $("#chat-panel").hidden = true; $("#open-chat").hidden = false; $("#open-chat").focus(); }
+function openChat() { $("#chat-panel").hidden = false; $("#chat-input").focus(); }
+function closeChat() { $("#chat-panel").hidden = true; $("#open-chat").focus(); }
 
 /* ------------------------------------------------------------------ settings */
-function openSettings() { $("#settings").showModal(); }
+function openSettings() { if (!state.loaded) return; $("#settings").showModal(); }
 function renderSettings() {
   const d = state.data, o = d.options, selected = new Set(d.settings.dims);
   const blocked = d.settings.dept !== "All" ? o.dept_column : null;
-  $("#data-line").textContent = state.csv ? `Using ${state.name} (${d.employees.toLocaleString()} employees).` : `Using the sample data: ${d.employees.toLocaleString()} made-up employees with bias built in.`;
   $("#dims").innerHTML = o.candidates.map((c) => {
     const dis = c === blocked || (!selected.has(c) && selected.size >= 3);
     return `<label class="${dis ? "disabled" : ""}"><input type="checkbox" value="${esc(c)}" ${selected.has(c) ? "checked" : ""} ${dis ? "disabled" : ""}> ${esc(label(c))}</label>`;
@@ -437,7 +452,7 @@ function renderAIStatus() {
   const on = (state.models && state.models.server_key) || ownKey();
   $("#ai-status").textContent = on
     ? `AI is on${ownKey() ? ", using your key" : ""}. If this model is busy, another free model answers automatically.`
-    : "AI is off: no OpenRouter key is set on the server. Add your own key below, or ask the team lead to set OPENROUTER_API_KEY.";
+    : "AI is off: no OpenRouter key is set on the server. Add your own key below.";
 }
 
 /* ------------------------------------------------------------------ markdown (small, safe subset) */
@@ -498,16 +513,26 @@ function bindTooltip() {
   });
   document.addEventListener("scroll", () => { tip.hidden = true; }, true);
 }
+async function loadFile(f) {
+  if (!f) return;
+  if (!/\.csv$/i.test(f.name)) { showError("Upload a CSV file. Save Excel sheets as CSV first."); return; }
+  if (f.size > 4e6) { showError("That file is larger than 4 MB. Upload a smaller extract."); return; }
+  state.csv = await f.text(); state.name = f.name; state.dims = null; state.dept = "All"; state.draft = null; state.chat = [];
+  renderChat(); await run(); if (state.loaded) go("overview");
+}
+function resetToUpload() { state.loaded = false; state.data = null; state.csv = null; state.name = null; state.draft = null; state.chat = []; showError(""); $("#chat-panel").hidden = true; route(); }
 function bind() {
-  $("#dim-tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; state.activeDim = +b.dataset.i; renderTabs(); renderDim(); });
+  window.addEventListener("hashchange", route);
+  $("#dim-tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; state.activeDim = +b.dataset.i; renderTabs(); renderGroups(); });
   $("#dim-tabs").addEventListener("keydown", (e) => {
     if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
     const n = state.data.dims.length; state.activeDim = (state.activeDim + (e.key === "ArrowRight" ? 1 : n - 1)) % n;
-    renderTabs(); renderDim(); $(`#dim-tabs [data-i="${state.activeDim}"]`).focus();
+    renderTabs(); renderGroups(); $(`#dim-tabs [data-i="${state.activeDim}"]`).focus();
   });
   $("#draft-btn").addEventListener("click", draftReport);
+  $("#go-report").addEventListener("click", () => { go("report"); if (!state.draft || state.draft.error || state.draft.stale) draftReport(); });
   $("#dl-rules").addEventListener("click", () => state.data && download("bias_audit_standard_report.md", state.data.report_md, "text/markdown"));
-  $("#dl-metrics").addEventListener("click", () => state.data && download("bias_audit_metrics.csv", state.data.metrics_csv, "text/csv"));
+  $("#export").addEventListener("click", () => state.data && download("bias_audit_metrics.csv", state.data.metrics_csv, "text/csv"));
   $("#open-chat").addEventListener("click", openChat);
   $("#close-chat").addEventListener("click", closeChat);
   document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#chat-panel").hidden && !$("#settings").open) closeChat(); });
@@ -516,6 +541,7 @@ function bind() {
   $("#chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#chat-form").requestSubmit(); } });
   $("#chat-clear").addEventListener("click", () => { state.chat = []; renderChat(); });
   $("#open-settings").addEventListener("click", openSettings);
+  $("#change-data").addEventListener("click", resetToUpload);
   $("#dims").addEventListener("change", () => { state.dims = $$("#dims input:checked").map((i) => i.value); if (!state.dims.length) state.dims = null; scheduleRun(); });
   $("#dept").addEventListener("change", (e) => { state.dept = e.target.value; scheduleRun(); });
   $("#top-opts").addEventListener("change", (e) => { state.top = e.target.value; scheduleRun(); });
@@ -523,17 +549,15 @@ function bind() {
   $("#model").addEventListener("change", (e) => { state.model = e.target.value; try { localStorage.setItem("model", state.model); } catch {} });
   const key = $("#own-key"); key.value = ownKey();
   key.addEventListener("change", () => { try { key.value.trim() ? sessionStorage.setItem("orKey", key.value.trim()) : sessionStorage.removeItem("orKey"); } catch {} renderAIStatus(); });
-  $("#file").addEventListener("change", async (e) => {
-    const f = e.target.files[0];
-    if (!f) return;
-    if (f.size > 4e6) { showError("That file is larger than 4 MB. Upload a smaller extract."); return; }
-    state.csv = await f.text(); state.name = f.name; state.dims = null; state.dept = "All"; state.draft = null; state.chat = [];
-    e.target.value = ""; renderDraft(); renderChat(); run();
-  });
-  $("#use-sample").addEventListener("click", () => { state.csv = null; state.name = null; state.dims = null; state.dept = "All"; state.draft = null; state.chat = []; renderDraft(); renderChat(); run(); });
+  $("#file").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; loadFile(f); });
+  const drop = $("#drop");
+  ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
+  ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
+  drop.addEventListener("drop", (e) => loadFile(e.dataTransfer.files[0]));
+  $("#use-sample").addEventListener("click", async () => { state.csv = null; state.name = null; state.dims = null; state.dept = "All"; state.draft = null; state.chat = []; renderChat(); await run(); if (state.loaded) go("overview"); });
 }
 
 bind();
 bindTooltip();
 loadModels();
-run();
+route();

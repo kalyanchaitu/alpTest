@@ -3,156 +3,172 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rating fairness audit</title>
-<meta name="description" content="Checks whether an AI performance-rating tool treats every group of employees fairly, and writes a remediation report.">
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚖️</text></svg>">
+<title>Rating Fairness Audit</title>
+<meta name="description" content="Audit AI-suggested performance ratings for demographic bias and generate a remediation report.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%230E7C7B'/><path d='M9 21h14M16 9v12M10 13h12M10 13l-3 5h6zM22 13l-3 5h6z' stroke='white' stroke-width='1.8' fill='none' stroke-linejoin='round' stroke-linecap='round'/></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="bar">
-  <div class="bar-in">
-    <a class="brand" href="#top" aria-label="Rating fairness audit, back to top">
-      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><path d="M16 4v24M8 28h16M6 10h20M16 6l-0 4" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M6 10l-4 9a5 5 0 0 0 8 0zM26 10l-4 9a5 5 0 0 0 8 0z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
-      <span>Rating fairness audit</span>
-    </a>
-    <div class="bar-actions">
-      <label class="btn quiet file">
-        <input type="file" id="file" accept=".csv,text/csv">
-        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 13V3m0 0L6 7m4-4 4 4M3 13v3h14v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span>Upload data</span>
-      </label>
-      <button type="button" class="btn quiet" id="open-settings">
-        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3 6h8m4 0h2M3 14h2m4 0h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="13" cy="6" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="7" cy="14" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
-        <span>Settings</span>
-      </button>
+<div class="app">
+  <nav class="side" aria-label="Main">
+    <div class="logo">
+      <span class="mark" aria-hidden="true"><svg viewBox="0 0 32 32" width="28" height="28"><rect width="32" height="32" rx="8" fill="#0E7C7B"/><path d="M9 21h14M16 9v12M10 13h12M10 13l-3 5h6zM22 13l-3 5h6z" stroke="#fff" stroke-width="1.8" fill="none" stroke-linejoin="round" stroke-linecap="round"/></svg></span>
+      <span class="name">Rating Fairness<span>Audit</span></span>
+    </div>
+    <div class="nav" id="nav">
+      <a href="#overview" data-view="overview" class="nav-item"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg><span>Overview</span></a>
+      <a href="#groups" data-view="groups" class="nav-item"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5"/></svg><span>Group analysis</span></a>
+      <a href="#report" data-view="report" class="nav-item"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M5 2.5h7l3.5 3.5v11.5h-10.5z"/><path d="M8 10h5M8 13h5"/></svg><span>Remediation report</span></a>
+    </div>
+    <div class="side-foot">
+      <div class="source" id="source-card" hidden>
+        <div class="source-label">Dataset</div>
+        <div class="source-name" id="source-name"></div>
+        <div class="source-meta" id="source-meta"></div>
+        <button type="button" class="link-light" id="change-data">Change dataset</button>
+      </div>
+      <button type="button" class="nav-item as-btn" id="open-settings"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M3 6h8m4 0h2M3 14h2m4 0h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg><span>Audit settings</span></button>
+    </div>
+  </nav>
+
+  <div class="main">
+    <header class="top">
+      <div class="crumbs"><span class="crumb-root">Audits</span><span class="sep" aria-hidden="true">/</span><span id="crumb">New audit</span></div>
+      <div class="top-actions" id="top-actions" hidden>
+        <button type="button" class="btn" id="open-chat"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M4 4h12v9H9l-4 3v-3H4z"/></svg><span>Ask assistant</span></button>
+        <button type="button" class="btn" id="export"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 3v10m0 0-4-4m4 4 4-4M3 15v2h14v-2"/></svg><span>Export metrics</span></button>
+        <button type="button" class="btn primary" id="go-report">Generate report</button>
+      </div>
+    </header>
+
+    <div class="content">
+      <div id="error" class="alert bad" role="alert" hidden></div>
+
+      <section id="view-empty" class="view">
+        <div class="empty">
+          <h1>Audit your AI performance ratings</h1>
+          <p class="empty-lede">Upload a ratings file to check whether the AI rating tool treats every group of employees fairly, then generate a remediation report for HR leadership.</p>
+          <label class="drop" id="drop">
+            <input type="file" id="file" accept=".csv,text/csv">
+            <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 16v3h16v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="drop-title">Drop a CSV file here, or <u>browse</u></span>
+            <span class="drop-sub">Up to 4 MB. Files are processed in memory and never stored.</span>
+          </label>
+          <div class="row center">
+            <button type="button" class="btn" id="use-sample">Explore with sample data</button>
+            <a class="btn ghost" href="/api/sample" download="performance_ratings_template.csv">Download template</a>
+          </div>
+          <div class="req">
+            <h2>What the file needs</h2>
+            <table class="data">
+              <thead><tr><th>Column</th><th>Required</th><th>Description</th></tr></thead>
+              <tbody>
+                <tr><td><code>ai_score</code> or <code>ai_rating</code></td><td>Yes</td><td>Rating suggested by the AI tool (0–100 score or band)</td></tr>
+                <tr><td><code>management_score</code> or <code>management_rating</code></td><td>Recommended</td><td>Rating given by management, used as the benchmark</td></tr>
+                <tr><td><code>gender</code>, <code>age_group</code>, <code>region</code></td><td>1 to 3</td><td>Groups to compare, each with 2–12 values</td></tr>
+                <tr><td><code>department</code></td><td>Optional</td><td>Lets you audit one department at a time</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="view-overview" class="view" hidden>
+        <div class="page-head">
+          <h1>Overview</h1>
+          <p class="page-sub" id="scope"></p>
+        </div>
+        <div class="verdict" id="verdict"></div>
+        <div class="kpis" id="kpis"></div>
+        <div class="panel">
+          <div class="panel-head"><h2>Flagged groups</h2><span class="count" id="flag-count"></span></div>
+          <div id="flagged"></div>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><div><h2>Impact ratio by group</h2><p class="panel-sub">Each group's AI top-rating rate divided by the best-rated group's rate in the same dimension.</p></div></div>
+          <div id="matrix"></div>
+        </div>
+      </section>
+
+      <section id="view-groups" class="view" hidden>
+        <div class="page-head split">
+          <div><h1>Group analysis</h1><p class="page-sub">How often the AI gives each group a top rating, compared with managers.</p></div>
+          <div class="seg" role="tablist" id="dim-tabs" aria-label="Dimension"></div>
+        </div>
+        <div class="kpis" id="dim-metrics"></div>
+        <div class="panel">
+          <div class="panel-head"><div><h2>Top-rating rate: AI vs managers</h2><p class="panel-sub" id="readout"></p></div></div>
+          <div id="dim-chart"></div>
+        </div>
+        <div class="grid2">
+          <div class="panel" id="p-odds"></div>
+          <div class="panel" id="p-gap"></div>
+        </div>
+        <div class="panel" id="p-mix"></div>
+        <div class="panel">
+          <div class="panel-head"><h2>All figures</h2></div>
+          <div id="dim-table"></div>
+        </div>
+      </section>
+
+      <section id="view-report" class="view" hidden>
+        <div class="page-head split">
+          <div><h1>Remediation report</h1><p class="page-sub">Findings, likely causes and actions for HR leadership, written from the audit figures.</p></div>
+          <div class="row">
+            <button type="button" class="btn" id="dl-rules">Download standard report</button>
+            <button type="button" class="btn primary" id="draft-btn">Generate with AI</button>
+          </div>
+        </div>
+        <div id="draft-status" class="progress" hidden></div>
+        <div id="draft-out"></div>
+        <div class="panel quiet">
+          <details>
+            <summary>What the AI receives</summary>
+            <p class="panel-sub">Only these group-level figures are sent. No names, IDs or individual ratings leave the dashboard, and every number in the AI's reply is checked against them.</p>
+            <pre id="sent-out" class="json"></pre>
+          </details>
+        </div>
+        <p class="disclaimer">A gap between groups is a reason to investigate, not proof of discrimination. This report is not legal advice.</p>
+      </section>
     </div>
   </div>
-</header>
+</div>
 
-<main id="top">
-  <div id="error" class="notice bad" role="alert" hidden></div>
-
-  <section class="verdict" aria-live="polite">
-    <p class="status" id="status"><span class="spin"></span> Checking the ratings…</p>
-    <h1 id="headline">Is the AI rating tool fair to everyone?</h1>
-    <p class="scope" id="scope"></p>
-  </section>
-
-  <section class="block" id="affected-block" hidden>
-    <h2>Who is affected</h2>
-    <ol class="findings" id="findings"></ol>
-    <p class="aside" id="watch"></p>
-  </section>
-
-  <section class="block" id="compare">
-    <div class="block-head">
-      <h2>Compare groups</h2>
-      <p class="lede">How often the AI gives a top rating, compared with what managers gave the same people.</p>
-    </div>
-    <div class="seg" role="tablist" id="dim-tabs" aria-label="Group by"></div>
-    <div id="dim-chart"></div>
-    <details class="more" id="more">
-      <summary>Show detailed metrics</summary>
-      <div id="dim-detail"></div>
-    </details>
-  </section>
-
-  <section class="block" id="report">
-    <div class="block-head">
-      <h2>Remediation report</h2>
-      <p class="lede">A written report for HR leadership: what the audit found, likely causes, and who should do what by when.</p>
-    </div>
-    <div class="actions">
-      <button type="button" class="btn primary" id="draft-btn">Write report with AI</button>
-      <button type="button" class="btn" id="dl-rules">Download standard report</button>
-      <span class="muted small" id="draft-status"></span>
-    </div>
-    <div id="draft-out"></div>
-    <details class="more">
-      <summary>What the AI receives</summary>
-      <p class="muted small">Only these group-level figures are sent. No names, IDs or individual ratings leave the dashboard. Every number in the AI's reply is checked against them.</p>
-      <pre id="sent-out" class="json"></pre>
-      <button type="button" class="btn small-btn" id="dl-metrics">Download all metrics (.csv)</button>
-    </details>
-  </section>
-
-  <footer class="foot">ISB “AI in Business” Action Learning Project, Team 1. A gap between groups is a reason to investigate, not proof of discrimination. This is not legal advice.</footer>
-</main>
-
-<button type="button" class="ask-fab" id="open-chat" aria-controls="chat-panel">
-  <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 4h12v9H9l-4 3v-3H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
-  <span>Ask<span class="long"> about these results</span></span>
-</button>
-
-<aside class="drawer" id="chat-panel" aria-label="Ask about these results" hidden>
+<aside class="drawer" id="chat-panel" aria-label="Assistant" hidden>
   <div class="drawer-head">
-    <h2>Ask about these results</h2>
-    <button type="button" class="icon-btn" id="close-chat" aria-label="Close">✕</button>
+    <div><h2>Assistant</h2><p class="panel-sub">Answers from this audit's group-level figures only.</p></div>
+    <button type="button" class="icon-btn" id="close-chat" aria-label="Close assistant">✕</button>
   </div>
-  <p class="muted small drawer-note">The AI sees the same group-level figures as the report, never individual records.</p>
   <div id="chips" class="chips"></div>
   <div id="chat" class="chat"></div>
   <form id="chat-form" class="chat-form">
-    <textarea id="chat-input" rows="2" placeholder="Ask a question about the results" maxlength="2000" aria-label="Your question"></textarea>
-    <div class="chat-btns">
-      <button type="button" class="btn quiet" id="chat-clear">Clear</button>
-      <button type="submit" class="btn primary" id="chat-send">Ask</button>
-    </div>
+    <textarea id="chat-input" rows="2" placeholder="Ask about these results" maxlength="2000" aria-label="Your question"></textarea>
+    <div class="row end"><button type="button" class="btn ghost" id="chat-clear">Clear</button><button type="submit" class="btn primary" id="chat-send">Send</button></div>
   </form>
 </aside>
 
 <dialog id="settings" aria-labelledby="settings-title">
   <form method="dialog" class="settings">
-    <div class="drawer-head">
-      <h2 id="settings-title">Settings</h2>
-      <button class="icon-btn" value="close" aria-label="Close">✕</button>
-    </div>
-
+    <div class="drawer-head"><h2 id="settings-title">Audit settings</h2><button class="icon-btn" value="close" aria-label="Close">✕</button></div>
+    <fieldset><legend>Compare groups by <span class="muted">(up to 3)</span></legend><div id="dims" class="checks"></div></fieldset>
+    <fieldset id="dept-wrap" hidden><legend><label for="dept">Department</label></legend><select id="dept"></select></fieldset>
+    <fieldset><legend>Top rating means</legend><div id="top-opts" class="checks"></div></fieldset>
     <fieldset>
-      <legend>Data</legend>
-      <p class="muted small" id="data-line"></p>
-      <div class="row">
-        <button type="button" class="btn" id="use-sample">Use sample data</button>
-        <a class="btn" href="/api/sample" download="performance_ratings_template.csv">Download template</a>
-      </div>
-      <p class="hint">Your file needs one row per employee with an <code>ai_score</code> or <code>ai_rating</code>, a <code>management_score</code> or <code>management_rating</code>, and columns such as <code>gender</code>, <code>age_group</code> and <code>region</code>. Files are read in memory and not stored.</p>
-    </fieldset>
-
-    <fieldset>
-      <legend>Compare groups by <span class="muted">(up to 3)</span></legend>
-      <div id="dims" class="checks"></div>
-    </fieldset>
-
-    <fieldset id="dept-wrap" hidden>
-      <legend><label for="dept">Department</label></legend>
-      <select id="dept"></select>
-    </fieldset>
-
-    <fieldset>
-      <legend>What counts as a top rating</legend>
-      <div id="top-opts" class="checks"></div>
-    </fieldset>
-
-    <fieldset>
-      <legend><label for="thr">Flag a group below this impact ratio</label></legend>
+      <legend><label for="thr">Flag groups below this impact ratio</label></legend>
       <div class="range"><input type="range" id="thr" min="0.5" max="0.95" step="0.05" value="0.8"><output id="thr-out">0.80</output></div>
-      <p class="hint">0.80 is the four-fifths rule: a group is flagged if it gets top ratings less than 80% as often as the best-rated group.</p>
+      <p class="hint">0.80 is the four-fifths rule used in employment practice.</p>
     </fieldset>
-
     <fieldset>
       <legend><label for="model">AI model</label></legend>
       <select id="model"><option>Loading models…</option></select>
       <p class="hint" id="ai-status"></p>
-      <details class="keybox">
-        <summary>Use my own OpenRouter key</summary>
+      <details class="keybox"><summary>Use my own OpenRouter key</summary>
         <input type="password" id="own-key" placeholder="sk-or-…" autocomplete="off" aria-label="Your OpenRouter key">
-        <p class="hint">Kept in this browser tab only. Useful when the shared free limit is used up.</p>
-      </details>
+        <p class="hint">Kept in this browser tab only.</p></details>
     </fieldset>
-
     <div class="row end"><button class="btn primary" value="close">Done</button></div>
   </form>
 </dialog>
