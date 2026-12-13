@@ -57,21 +57,93 @@
       <div id="error" class="alert bad" role="alert" hidden></div>
 
       <section id="view-empty" class="view">
-        <div class="empty">
-          <div class="empty-badge"><span class="dot ok"></span>Your data stays in memory and is never stored</div>
-          <h2 class="hero">Check AI rating recommendations for bias before they're final</h2>
-          <p class="empty-lede">Upload the ratings your AI tool recommends, with an independent reference rating. You'll see which groups by gender, age or region get fewer top ratings, whether each gap is likely real or could be chance, and a remediation report with owners, success criteria and a follow-up audit date.</p>
-          <label class="drop" id="drop">
-            <input type="file" id="file" accept=".csv,text/csv">
-            <span class="drop-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 16v3h16v-3"/></svg></span>
-            <span class="drop-title">Drop your CSV here, or <u>browse</u></span>
-            <span class="drop-sub">One row per employee, up to 4 MB</span>
-          </label>
-          <div class="row center">
-            <button type="button" class="btn" id="use-sample">Try the sample dataset</button>
-            <a class="btn ghost" href="/api/sample" download="performance_ratings_template.csv">Download template</a>
+        <div class="lp">
+          <div class="lp-hero">
+            <div class="lp-copy">
+              <h1 class="lp-title">Find bias in AI performance ratings before they're final</h1>
+              <p class="lp-lede">Rating Fairness audits the ratings your AI tool recommends. It compares every gender, age and region group against an independent reference rating, tells you whether each gap is real or chance, and writes the remediation plan.</p>
+              <div class="lp-cta">
+                <button type="button" class="btn primary lg" id="use-sample">Try it with sample data</button>
+                <label class="btn lg" for="file">Upload your ratings</label>
+              </div>
+              <ul class="lp-trust">
+                <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>Data stays in memory, never stored</li>
+                <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>Only group totals reach the AI</li>
+                <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>Results in seconds</li>
+              </ul>
+            </div>
+            <figure class="lp-shot" aria-label="Example audit result">
+              <div class="shot-top"><span class="pill bad"><span class="dot bad"></span>Possible bias found</span><span class="shot-meta">Gender · 1,000 employees</span></div>
+              <p class="shot-h">The AI recommends fewer top ratings for women.</p>
+              <svg class="shot-chart" viewBox="0 0 360 150" role="img" aria-label="Men 49 percent, women 37 percent recommended for a top rating; fairness line at 39 percent">
+                <text x="0" y="38" class="sl">Men</text>
+                <rect x="64" y="26" width="226" height="16" rx="4" class="b-ai"/><text x="282" y="38" text-anchor="end" class="sv in">49%</text>
+                <rect x="64" y="45" width="240" height="10" rx="3" class="b-ref"/>
+                <text x="0" y="98" class="sl">Women</text>
+                <rect x="64" y="86" width="170" height="16" rx="4" class="b-ai"/><text x="226" y="98" text-anchor="end" class="sv in">37%</text>
+                <rect x="64" y="105" width="221" height="10" rx="3" class="b-ref"/>
+                <line x1="244" x2="244" y1="14" y2="128" class="fl"/>
+                <text x="244" y="144" text-anchor="middle" class="fll">Fairness line</text>
+              </svg>
+              <div class="shot-key"><span><i class="k-ai"></i>AI recommendation</span><span><i class="k-ref"></i>Independent reference</span></div>
+              <div class="shot-stats">
+                <div><b class="bad-t">0.75</b><span>Impact ratio</span></div>
+                <div><b>p &lt; 0.001</b><span>Likely real</span></div>
+                <div><b>−3.3</b><span>AI vs reference score</span></div>
+              </div>
+            </figure>
           </div>
-          <details class="req">
+
+          <section class="lp-sec" aria-labelledby="lp-measures">
+            <h2 id="lp-measures">What it measures</h2>
+            <p class="lp-sec-sub">Four standard fairness checks, each answered in plain language and judged against a published threshold.</p>
+            <div class="lp-grid4">
+              <article class="m-card">
+                <svg class="m-ico" viewBox="0 0 48 32" aria-hidden="true"><rect x="2" y="6" width="34" height="7" rx="2" class="i-a"/><rect x="2" y="19" width="22" height="7" rx="2" class="i-a"/><path d="M28 22.5h8" class="i-l"/></svg>
+                <h3>Top-rating gap</h3>
+                <p>Do all groups get top ratings at a similar rate?</p>
+                <span class="m-meta">Demographic parity · flag above 10 points</span>
+              </article>
+              <article class="m-card">
+                <svg class="m-ico" viewBox="0 0 48 32" aria-hidden="true"><rect x="2" y="6" width="38" height="7" rx="2" class="i-a"/><rect x="2" y="19" width="24" height="7" rx="2" class="i-b"/><path d="M32 2v28" class="i-d"/></svg>
+                <h3>Fairness ratio</h3>
+                <p>Does any group get top ratings less than 80% as often as the best-treated group?</p>
+                <span class="m-meta">Disparate impact · four-fifths rule, 0.80</span>
+              </article>
+              <article class="m-card">
+                <svg class="m-ico" viewBox="0 0 48 32" aria-hidden="true"><circle cx="9" cy="16" r="5" class="i-a"/><circle cx="24" cy="16" r="5" class="i-a"/><circle cx="39" cy="16" r="5" class="i-o"/></svg>
+                <h3>Missed strong performers</h3>
+                <p>Does the AI overlook people the reference rates highly, more in some groups than others?</p>
+                <span class="m-meta">Equalised odds · flag above 10 points</span>
+              </article>
+              <article class="m-card">
+                <svg class="m-ico" viewBox="0 0 48 32" aria-hidden="true"><rect x="2" y="6" width="28" height="7" rx="2" class="i-a"/><rect x="2" y="15" width="38" height="7" rx="2" class="i-r"/><path d="M2 28h44" class="i-l"/></svg>
+                <h3>AI vs reference</h3>
+                <p>Is a gap caused by the AI, or does the independent reference show it too?</p>
+                <span class="m-meta">Score gap and rating mix by group</span>
+              </article>
+            </div>
+            <p class="lp-note">Every gap is tested for chance (Fisher's exact test). Groups under 30 people aren't judged and groups under 10 are hidden.</p>
+          </section>
+
+          <section class="lp-sec" aria-labelledby="lp-how">
+            <h2 id="lp-how">How it works</h2>
+            <ol class="lp-steps">
+              <li><span class="st-n">1</span><div><h3>Upload the ratings</h3><p>One row per employee: the AI recommendation, the reference rating, and gender, age group or region. Names and IDs are stripped before anything is sent.</p></div></li>
+              <li><span class="st-n">2</span><div><h3>See where groups differ</h3><p>A verdict, one table of every group, and the four checks with charts, each marked against its threshold.</p></div></li>
+              <li><span class="st-n">3</span><div><h3>Act on the report</h3><p>Prioritised actions with owners, deadlines and success criteria, a follow-up audit date and reviewer sign-off. Drafted with AI and checked by guardrails.</p></div></li>
+            </ol>
+          </section>
+
+          <section class="lp-sec lp-start" aria-labelledby="lp-start">
+            <h2 id="lp-start">Start an audit</h2>
+            <label class="drop" id="drop">
+              <input type="file" id="file" accept=".csv,text/csv">
+              <span class="drop-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 16v3h16v-3"/></svg></span>
+              <span class="drop-title">Drop your CSV here, or <u>browse</u></span>
+              <span class="drop-sub">One row per employee, up to 4 MB · <a href="/api/sample" download="performance_ratings_template.csv">Download the template</a></span>
+            </label>
+            <details class="req">
             <summary>What columns does the file need?</summary>
             <div class="req-grid">
               <div><code>ai_recommendation_score</code> or <code>ai_recommendation</code><span>Required. The AI recommendation: the rating the AI tool recommends (0–100 score or band).</span></div>
@@ -80,6 +152,8 @@
               <div><code>department</code><span>Optional. Lets you audit one department at a time.</span></div>
             </div>
           </details>
+          </section>
+          <p class="lp-foot">A screening tool for HR teams. A flag is a signal to investigate, not proof of discrimination, and this is not legal advice.</p>
         </div>
       </section>
 
