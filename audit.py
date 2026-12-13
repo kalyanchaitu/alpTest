@@ -21,6 +21,8 @@ import re
 import numpy as np
 import pandas as pd
 
+import guardrails
+
 MIN_N = 30            # groups smaller than this are shown but excluded from summary figures
 MIN_SHOW = 10         # groups smaller than this have their figures hidden (protects individuals)
 ALPHA = 0.05          # significance level for "Likely real" vs "Could be chance"
@@ -228,6 +230,23 @@ def prepare(raw: pd.DataFrame, dims: list[str] | None = None, top: str = DEFAULT
     sub = raw[keep]
     df = pd.DataFrame({d: sub[d].astype(str).str.strip().replace({"": "Unknown", "nan": "Unknown", "NaN": "Unknown",
                                                                      "None": "Unknown"}) for d in dims})
+    # Guardrail: group names come from the uploaded file and are shown on screen and sent to the model, so clean
+    # them (formatting characters, very long names, and text that looks like an instruction to the model).
+    cleaned = 0
+    for d in dims:
+        mapping, n = {}, 0
+        for v in df[d].unique():
+            c, changed = guardrails.clean_label(v)
+            if not c:
+                n += 1
+                c = f"Unnamed group {n}"
+            mapping[v] = c
+            cleaned += changed
+        df[d] = df[d].map(mapping)
+    if cleaned:
+        quality.append({"level": "warn", "message": f"{cleaned} group names were cleaned before use (formatting "
+                                                    f"characters, very long names, or text that looked like an "
+                                                    f"instruction to the AI)."})
     df["decision"] = ai_flag[keep].to_numpy()
     df["qualified"] = m_flag[keep].to_numpy() if m_flag is not None else False
     df["ai_score"] = ai_score[keep].to_numpy() if ai_score is not None else np.nan

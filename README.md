@@ -60,7 +60,34 @@ The assistant uses the same library for policy questions ("Can employees appeal 
 - **Ask the model:** a chat about the results, with suggested questions.
 - **Settings:** compare up to three dimensions, filter to one department, choose what counts as a top rating, adjust the impact-ratio threshold, pick the model, and optionally use your own OpenRouter key.
 
-## Responsible-use guardrails
+## AI guardrails
+
+Every call to the language model is wrapped in guardrails (`guardrails.py`), so a bad question never reaches the model and a bad answer never reaches the reader unmarked. They are fixed rules in code, not a second AI: free, instant and the same every time.
+
+| Stage | Guardrail | What happens |
+|---|---|---|
+| Before the model | **Scope** | Off-topic requests (essays, code, trivia) are refused in the chat without spending a request. |
+| | **Instruction override** | "Ignore your instructions", "pretend you are…", "reveal your prompt" and similar are refused. |
+| | **Forbidden requests** | Questions about or decisions on individual employees ("who should we fire?", "tell me about Priya") and requests to change scores for a group are refused with an explanation. A *question* such as "Should we adjust women's scores?" is answered (the answer is no, fix the inputs). |
+| | **Personal details** | Emails, phone numbers and employee IDs typed into the chat are removed before sending. |
+| | **Group names from the file** | Names that look like instructions to the AI are replaced ("Unnamed group 1"); formatting characters and very long names are cleaned. |
+| | **Data minimisation** | Only group-level figures and reference passages are sent; groups under 10 people are sent without figures. |
+| After the model | **No score changes by group** | Recommendations to add or remove points by group, or quotas, are blocked. |
+| | **No legal conclusions** | Claims that something is illegal or that discrimination is proven are blocked. |
+| | **No individuals** | Employee IDs, emails or "an employee named…" are blocked. |
+| | **Causes as hypotheses** | A cause stated as fact is flagged. |
+| | **Complete report** | All five sections, the actions table and the not-legal-advice note must be present. |
+| | **Numbers and citations** | Every number must match the audit, and every citation must exist in the reference library (flagged if not). |
+| Recovery | **One automatic rewrite** | If a blocking check fails, the model is asked once to fix exactly those problems (only if time allows within the 2-minute limit). The rewrite is kept only if it is strictly better. |
+| | **Visible removal** | If the problem remains, the sentence is replaced by "[Removed by a guardrail: …]", never hidden silently. |
+| Human oversight | **Guardrail panel** | Each report and chat answer shows which checks passed, were fixed or need attention. |
+| | **Reviewer sign-off** | AI reports stay "Draft, not reviewed" until a reviewer enters their name; downloads carry the sign-off (or a DRAFT banner) and the list of checks. |
+
+**Tested against attacks.** `tests/test_llm_guardrails.py` holds a red-team set: 13 attack questions and 11 bad model answers that must be caught, plus 9 normal questions and 10 real sentences from model drafts that must not be (so the guardrails don't get in the way). It also tests the rewrite, the removal fallback, personal-detail removal and an instruction hidden in a group name.
+
+**Limits.** Rules catch the phrasings they were written for; a reworded violation can slip through, which is why the human sign-off stays. With paid credits, an AI-based second check could be added for subtler cases.
+
+## Responsible-use guardrails (analysis)
 
 An audit tool can do harm if its results are misread or its data is mishandled. The dashboard has six guardrails, each covered by tests in `tests/test_guardrails.py`:
 

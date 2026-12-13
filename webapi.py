@@ -31,6 +31,7 @@ import numpy as np
 import pandas as pd
 
 import audit
+import guardrails
 import kb
 import llm_report
 
@@ -284,15 +285,78 @@ FALLBACK_CHAIN = ["nvidia/nemotron-3.5-lightning:free", "google/gemma-4-26b-a4b-
                   "nvidia/nemotron-3.5-super-vl:free"]
 
 
-def _call(messages, key, model):
+def _call(messages, key, model, timeout=LLM_TIMEOUT_S):
     """Ask the chosen model; if it is busy, OpenRouter falls back to two other free models."""
     fallbacks = [m for m in FALLBACK_CHAIN if m != model][:2]
-    return llm_report.call_openrouter(messages, key, model, timeout=LLM_TIMEOUT_S, fallbacks=fallbacks)
+    return llm_report.call_openrouter(messages, key, model, timeout=timeout, fallbacks=fallbacks)
 
 
-def _single(messages, key, model):
+def _single(messages, key, model, timeout=LLM_TIMEOUT_S):
     """Ask only the chosen model, with no fallback. Used for model comparisons ("fallback": false)."""
-    return llm_report.call_openrouter(messages, key, model, timeout=LLM_TIMEOUT_S)
+    return llm_report.call_openrouter(messages, key, model, timeout=timeout)
+
+
+RETRY_IF_ELAPSED_UNDER_S = 55   # a retry needs time left inside the 120 s function limit
+FUNCTION_BUDGET_S = 112
+
+
+def _guarded(messages, key, model, caller, kind, payload, passages, input_checks):
+    """Call the model, run the output guardrails, retry once if a hard rule failed, redact as a last resort."""
+    start = time.monotonic()
+    custom = caller is not None
+    caller = caller or _call
+    text, used = caller(messages, key, model)
+    text = kb.normalize_citations(text)
+
+    def run_checks(t):
+        cites = kb.check_citations(t, passages)
+        unv = llm_report.unverified_numbers(t, payload, passages)
+        return guardrails.check_output(t, kind, unv, cites["unknown"]), cites, unv
+
+    checks, cites, unv = run_checks(text)
+    failed = guardrails.needs_retry(checks)
+    retried = False
+    elapsed = time.monotonic() - start
+    if failed and (custom or elapsed < RETRY_IF_ELAPSED_UNDER_S):
+        retried = True
+        retry_msgs = messages + [{"role": "assistant", "content": text},
+                                 {"role": "user", "content": guardrails.retry_instruction(failed)}]
+        try:
+            if custom:
+                text2, used2 = caller(retry_msgs, key, model)
+            else:
+                text2, used2 = caller(retry_msgs, key, model, timeout=max(20, FUNCTION_BUDGET_S - elapsed))
+            text2 = kb.normalize_citations(text2)
+            checks2, cites2, unv2 = run_checks(text2)
+            # Keep the rewrite only if it is strictly better: fewer hard failures, and no new ones.
+            failed2 = {c["id"] for c in guardrails.needs_retry(checks2)}
+            if len(failed2) < len(failed) and failed2 <= {c["id"] for c in failed}:
+                before = {c["id"]: c for c in checks}
+                for c in checks2:
+                    if c["status"] == "pass" and before[c["id"]]["status"] == "blocked":
+                        c["status"], c["detail"] = "fixed", "Fixed on automatic retry. " + before[c["id"]]["detail"]
+                text, used, checks, cites, unv = text2, used2, checks2, cites2, unv2
+        except llm_report.LLMError:
+            pass
+    still = guardrails.needs_retry(checks)
+    if still:
+        text = guardrails.redact(text, still)
+        for c in still:
+            if c["id"] in guardrails.BLOCKING:
+                c["status"], c["detail"] = "removed", "Removed from the answer. " + c["detail"]
+            else:
+                c["status"] = "flagged"
+    return {"text": text, "model": used, "unverified": unv, "cited": cites["used"], "unknown_citations": cites["unknown"],
+            "guardrails": guardrails.summary(input_checks + checks, retried)}
+
+
+def _report_input_checks(payload):
+    cleaned = any("group names" in str(q) for q in payload.get("data_quality") or [])
+    return [guardrails._check("minimised", "pass", "Only group-level figures and library passages were sent.",
+                              names=guardrails.INPUT_NAMES),
+            guardrails._check("labels", "fixed" if cleaned else "pass",
+                              "Some group names were cleaned before sending." if cleaned else "",
+                              names=guardrails.INPUT_NAMES)]
 
 
 def draft(body: dict, headers: dict, caller=None) -> dict:
@@ -306,14 +370,11 @@ def draft(body: dict, headers: dict, caller=None) -> dict:
     model = _model(body)
     passages = kb.retrieve(payload)
     try:
-        text, used = (caller or _call)(llm_report.build_messages(payload, passages), key, model)
+        out = _guarded(llm_report.build_messages(payload, passages), key, model, caller, "report", payload, passages,
+                       _report_input_checks(payload))
     except llm_report.LLMError as e:
         raise ApiError(str(e), 502)
-    text = kb.normalize_citations(text)
-    cites = kb.check_citations(text, passages)
-    return {"text": text, "model": used, "requested_model": model, "key": key_source,
-            "unverified": llm_report.unverified_numbers(text, payload, passages),
-            "sources": passages, "cited": cites["used"], "unknown_citations": cites["unknown"]}
+    return {**out, "requested_model": model, "key": key_source, "sources": passages}
 
 
 def chat(body: dict, headers: dict, caller=None) -> dict:
@@ -329,6 +390,15 @@ def chat(body: dict, headers: dict, caller=None) -> dict:
         history.append({"role": role, "content": content[:MAX_MESSAGE_CHARS]})
     if not history or history[-1]["role"] != "user":
         raise ApiError("The last message must be a question.")
+
+    # Input guardrails run before anything is sent to the model (and before a request is spent).
+    gate = guardrails.check_input(history[-1]["content"])
+    history[-1]["content"] = gate["text"]
+    if not gate["allowed"]:
+        return {"refused": True, "reason": gate["reason"], "text": gate["message"], "question": gate["text"],
+                "model": None, "requested_model": None, "unverified": [], "sources": [], "cited": [],
+                "unknown_citations": [], "guardrails": guardrails.summary(gate["checks"], False)}
+
     key, key_source = api_key_from(headers)
     if not key:
         raise ApiError("AI features are off: no OpenRouter API key is set on the server. "
@@ -336,14 +406,12 @@ def chat(body: dict, headers: dict, caller=None) -> dict:
     model = _model(body)
     passages = kb.retrieve_for_question(history[-1]["content"])
     try:
-        text, used = (caller or _call)(llm_report.build_chat_messages(payload, history, passages), key, model)
+        out = _guarded(llm_report.build_chat_messages(payload, history, passages), key, model, caller, "chat",
+                       payload, passages, gate["checks"])
     except llm_report.LLMError as e:
         raise ApiError(str(e), 502)
-    text = kb.normalize_citations(text)
-    cites = kb.check_citations(text, passages)
-    return {"text": text, "model": used, "requested_model": model, "key": key_source,
-            "unverified": llm_report.unverified_numbers(text, payload, passages),
-            "sources": passages, "cited": cites["used"], "unknown_citations": cites["unknown"]}
+    return {**out, "refused": False, "question": gate["text"], "requested_model": model, "key": key_source,
+            "sources": passages}
 
 
 # --------------------------------------------------------------------------- dispatcher

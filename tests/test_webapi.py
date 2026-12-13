@@ -123,14 +123,16 @@ def test_report_needs_key():
 
 def test_report_with_server_key_and_number_check(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "k")
-    seen = {}
+    seen = []
 
     def fake(messages, key, model):
-        seen.update(key=key, model=model, n=len(messages))
+        seen.append((key, model, len(messages)))
         return "## Executive summary\nRatio 0.65 for 45+, but also 99.9% made up.", model
     d = webapi.draft({"payload": payload(), "model": "a/b:free"}, {}, caller=fake)
-    assert seen == {"key": "k", "model": "a/b:free", "n": 2}
+    # first call: system + user; the incomplete report then triggers one retry with the problems listed
+    assert seen == [("k", "a/b:free", 2), ("k", "a/b:free", 4)]
     assert d["key"] == "server" and "99.9%" in d["unverified"] and "0.65" not in d["unverified"]
+    assert d["guardrails"]["retried"] is True
 
 
 def test_user_key_header_wins(monkeypatch):
