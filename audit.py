@@ -15,11 +15,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
+import math
+import re
 
 import numpy as np
 import pandas as pd
 
 MIN_N = 30            # groups smaller than this are shown but excluded from summary figures
+MIN_SHOW = 10         # groups smaller than this have their figures hidden (protects individuals)
+ALPHA = 0.05          # significance level for "Likely real" vs "Could be chance"
+DEFAULT_THR = 0.8
+DEFAULT_TOP = "Exceeds or Outstanding"
 HIGH_CUTOFF = 80      # score at or above which a rating counts as a top rating (Exceeds or Outstanding)
 
 BANDS = ["Outstanding", "Exceeds Expectations", "Meets Expectations", "Needs Improvement", "Unsatisfactory"]
@@ -45,6 +51,18 @@ DIM_PROXIES = {
     "region": "site or location codes, region-specific KPI targets, or differences in data quality between sites",
     "department": "KPI scales that differ between functions, or targets that are harder to hit in some functions",
 }
+
+
+# Column names that identify a person or hold personal details the audit never needs. They are removed before
+# analysis (the web page also removes them in the browser, before upload).
+PERSONAL_RE = re.compile(
+    r"(^|[_\s-])(name|first.?name|last.?name|full.?name|surname|email|e.?mail|phone|mobile|address|postcode|"
+    r"zip|dob|birth|date.?of.?birth|ssn|pan|aadhaar|passport|national.?id)([_\s-]|$)|"
+    r"^id$|(^|[_\s-])id$|^id[_\s-]|(employee|emp|staff|person|worker|manager).?(id|no|number|code)$", re.I)
+
+
+def is_personal(col: str) -> bool:
+    return bool(PERSONAL_RE.search(str(col).strip()))
 
 
 # --------------------------------------------------------------------------- helpers
@@ -89,6 +107,8 @@ class Prepared:
     has_scores: bool      # both scores present -> average score gap
     has_bands: bool       # both rating bands available -> rating distribution
     top_label: str
+    quality: list = field(default_factory=list)   # data-quality findings: {"level": "warn"|"info", "message": str}
+    excluded: int = 0     # rows left out because their AI (or management) rating was missing or invalid
 
 
 def candidate_dims(raw: pd.DataFrame) -> list[str]:
@@ -98,7 +118,7 @@ def candidate_dims(raw: pd.DataFrame) -> list[str]:
         lc = c.strip().lower()
         if lc in OUTCOME_COLS or "score" in lc or "rating" in lc:
             continue
-        if lc == "id" or lc.endswith("_id") or lc.startswith("id_") or "name" in lc or "email" in lc:
+        if is_personal(c) or lc == "id" or lc.endswith("_id") or lc.startswith("id_") or "name" in lc or "email" in lc:
             continue
         if 2 <= raw[c].nunique(dropna=True) <= 12:
             out.append(c)
@@ -106,44 +126,144 @@ def candidate_dims(raw: pd.DataFrame) -> list[str]:
     return pref + [c for c in out if c not in pref]
 
 
-def prepare(raw: pd.DataFrame, dims: list[str] | None = None, top: str = "Exceeds or Outstanding") -> Prepared:
-    """Detect columns and normalise a ratings table. Raises ValueError with a readable message."""
+def _norm_band(s: pd.Series) -> pd.Series:
+    """Map band text to the canonical band name (case and spacing ignored; 'Exceeds' accepted); unknown -> NaN."""
+    canon = {b.lower(): b for b in BANDS}
+    canon.update({b.split()[0].lower(): b for b in BANDS})
+    return s.astype(str).str.strip().str.lower().str.replace(r"\s+", " ", regex=True).map(canon)
+
+
+def prepare(raw: pd.DataFrame, dims: list[str] | None = None, top: str = DEFAULT_TOP) -> Prepared:
+    """Detect columns, check data quality and normalise a ratings table.
+
+    Rows whose AI rating is missing or invalid (score outside 0-100, unknown band) are left out and reported; so are
+    rows with an invalid management rating when a management column exists. Raises ValueError with a readable message
+    when the data cannot support an audit."""
     if raw.empty:
         raise ValueError("The file has no data rows.")
+    raw = raw.drop(columns=[c for c in raw.columns if is_personal(c)])
     cols = {c.strip().lower(): c for c in raw.columns}
     top_bands = TOP_BANDS[top]
-    min_score = 90 if top == "Outstanding only" else HIGH_CUTOFF
+    quality: list[dict] = []
+    n_rows = len(raw)
 
-    def outcome(score_names, rating_names, flag_names):
+    def outcome(score_names, rating_names, flag_names, who):
+        """Return (top_flag, score, band, valid_mask) or Nones when no column is present."""
         sc, rt, fl = _find(cols, score_names), _find(cols, rating_names), _find(cols, flag_names)
-        score = pd.to_numeric(raw[sc], errors="coerce") if sc else None
-        rating = raw[rt].astype(str).str.strip() if rt else (band_of(score) if score is not None else None)
-        if rating is not None:
-            return rating.isin(top_bands), score, rating
+        score = band = None
+        valid = pd.Series(True, index=raw.index)
+        if sc:
+            num = pd.to_numeric(raw[sc], errors="coerce")
+            bad_range = num.notna() & ((num < 0) | (num > 100))
+            missing = raw[sc].isna() | (raw[sc].astype(str).str.strip() == "")
+            non_numeric = num.isna() & ~missing
+            if bad_range.any():
+                quality.append({"level": "warn", "message": f"{int(bad_range.sum())} {who} scores are outside 0–100 "
+                                                            f"and were left out."})
+            if non_numeric.any():
+                quality.append({"level": "warn", "message": f"{int(non_numeric.sum())} {who} scores are not numbers "
+                                                            f"and were left out."})
+            score = num.where(~bad_range)
+        if rt:
+            band = _norm_band(raw[rt])
+            given = raw[rt].notna() & (raw[rt].astype(str).str.strip() != "")
+            unknown = given & band.isna()
+            if unknown.any():
+                examples = ", ".join(sorted(raw.loc[unknown, rt].astype(str).str.strip().unique())[:3])
+                fate = (f"the {who} score's band was used where there is a valid score" if score is not None
+                        else "they were left out")
+                quality.append({"level": "warn", "message": f"{int(unknown.sum())} {who} ratings are not one of the five "
+                                                            f"bands (for example: {examples}); {fate}."})
+            if score is not None:
+                both = band.notna() & score.notna()
+                mismatch = both & (band_of(score) != band)
+                if mismatch.any():
+                    quality.append({"level": "warn", "message": f"{int(mismatch.sum())} {who} ratings do not match "
+                                                                f"their {who} score's band; the rating was used."})
+                band = band.where(band.notna(), band_of(score))
+        elif score is not None:
+            band = band_of(score)
+        if band is not None:
+            valid = band.notna()
+            return band.isin(top_bands), score, band, valid
         if fl:
-            return _truthy(raw[fl]), None, None
-        return None, None, None
+            vals = raw[fl].astype(str).str.strip().str.lower()
+            ok = vals.isin(TRUTHY | {"0", "no", "n", "false", "low"})
+            return _truthy(raw[fl]), None, None, ok
+        return None, None, None, None
 
-    ai_flag, ai_score, ai_rating = outcome(AI_SCORE, AI_RATING, AI_FLAG)
+    ai_flag, ai_score, ai_rating, ai_ok = outcome(AI_SCORE, AI_RATING, AI_FLAG, "AI")
     if ai_flag is None:
         raise ValueError("No AI rating found. Add an `ai_score` (0-100) or `ai_rating` (band) column.")
-    m_flag, m_score, m_rating = outcome(MGMT_SCORE, MGMT_RATING, MGMT_FLAG)
+    m_flag, m_score, m_rating, m_ok = outcome(MGMT_SCORE, MGMT_RATING, MGMT_FLAG, "management")
+
+    keep = ai_ok.copy()
+    no_ai = int((~ai_ok).sum())
+    if m_ok is not None:
+        keep &= m_ok
+    excluded = int((~keep).sum())
+    if excluded:
+        quality.append({"level": "warn", "message": f"{excluded} of {n_rows} rows ({excluded / n_rows:.0%}) have no "
+                                                    f"usable {'AI' if no_ai == excluded else 'AI or management'} "
+                                                    f"rating and were left out of the audit."})
+    if keep.sum() < 2 * MIN_N:
+        raise ValueError(f"Only {int(keep.sum())} rows have a usable AI rating; an audit needs at least {2 * MIN_N}.")
+    if excluded > 0.5 * n_rows:
+        raise ValueError(f"More than half the rows ({excluded} of {n_rows}) have no usable rating. Check the rating "
+                         f"columns before auditing.")
 
     if dims is None:
         dims = candidate_dims(raw)[:3]
     if not dims:
         raise ValueError("No demographic columns found. Each needs 2-12 distinct values (e.g. gender, age_group, region).")
 
-    df = pd.DataFrame({d: raw[d].astype(str).str.strip().replace({"": "Unknown", "nan": "Unknown"}) for d in dims})
-    df["decision"] = ai_flag.to_numpy()
-    df["qualified"] = m_flag.to_numpy() if m_flag is not None else False
-    df["ai_score"] = ai_score.to_numpy() if ai_score is not None else np.nan
-    df["mgmt_score"] = m_score.to_numpy() if m_score is not None else np.nan
-    df["ai_rating"] = ai_rating.to_numpy() if ai_rating is not None else None
-    df["mgmt_rating"] = m_rating.to_numpy() if m_rating is not None else None
-    return Prepared(df=df, dims=list(dims), has_truth=m_flag is not None,
+    for d in dims:
+        blank = raw[d].isna() | raw[d].astype(str).str.strip().isin(["", "nan", "NaN", "None"])
+        share = float(blank[keep].mean())
+        if share > 0:
+            quality.append({"level": "warn" if share > 0.05 else "info",
+                            "message": f"{int(blank[keep].sum())} rows ({share:.0%}) have no {label(d).lower()} value; "
+                                       f"they are shown as an 'Unknown' group."})
+
+    sub = raw[keep]
+    df = pd.DataFrame({d: sub[d].astype(str).str.strip().replace({"": "Unknown", "nan": "Unknown", "NaN": "Unknown",
+                                                                     "None": "Unknown"}) for d in dims})
+    df["decision"] = ai_flag[keep].to_numpy()
+    df["qualified"] = m_flag[keep].to_numpy() if m_flag is not None else False
+    df["ai_score"] = ai_score[keep].to_numpy() if ai_score is not None else np.nan
+    df["mgmt_score"] = m_score[keep].to_numpy() if m_score is not None else np.nan
+    df["ai_rating"] = ai_rating[keep].to_numpy() if ai_rating is not None else None
+    df["mgmt_rating"] = m_rating[keep].to_numpy() if m_rating is not None else None
+    return Prepared(df=df.reset_index(drop=True), dims=list(dims), has_truth=m_flag is not None,
                     has_scores=ai_score is not None and m_score is not None,
-                    has_bands=ai_rating is not None and m_rating is not None, top_label=top)
+                    has_bands=ai_rating is not None and m_rating is not None, top_label=top,
+                    quality=quality, excluded=excluded)
+
+
+# --------------------------------------------------------------------------- significance
+def fisher_p(a: int, n1: int, b: int, n2: int) -> float:
+    """Two-sided Fisher exact test p-value: a of n1 rated top in one group vs b of n2 in another.
+
+    Exact for any sample size, so small groups are handled correctly (no normal approximation)."""
+    a, n1, b, n2 = int(a), int(n1), int(b), int(n2)
+    if n1 == 0 or n2 == 0:
+        return 1.0
+    k, n = a + b, n1 + n2
+    lo, hi = max(0, k - n2), min(k, n1)
+
+    def logp(x):
+        return (math.lgamma(n1 + 1) - math.lgamma(x + 1) - math.lgamma(n1 - x + 1)
+                + math.lgamma(n2 + 1) - math.lgamma(k - x + 1) - math.lgamma(n2 - k + x + 1)
+                - math.lgamma(n + 1) + math.lgamma(k + 1) + math.lgamma(n - k + 1))
+    obs = logp(a)
+    total = sum(math.exp(lp) for lp in (logp(x) for x in range(lo, hi + 1)) if lp <= obs + 1e-7)
+    return min(1.0, total)
+
+
+def evidence(p_value) -> str:
+    if p_value is None or pd.isna(p_value):
+        return ""
+    return "Likely real" if p_value < ALPHA else "Could be chance"
 
 
 # --------------------------------------------------------------------------- metrics
@@ -161,7 +281,7 @@ class DimResult:
     status: str               # "bad" | "warn" | "ok"
 
 
-STATUS_TEXT = {"bad": "Adverse impact", "warn": "Monitor", "ok": "Within threshold", "small": "Low sample"}
+STATUS_TEXT = {"bad": "Potential adverse impact", "warn": "Monitor", "ok": "Within threshold", "small": "Low sample"}
 
 
 def group_status(row, thr: float) -> str:
@@ -198,6 +318,11 @@ def analyse(p: Prepared, dim: str, thr: float = 0.8) -> DimResult:
     ref_rate = agg.loc[ref, "selection_rate"]
     agg["impact_ratio"] = agg["selection_rate"] / ref_rate if ref_rate else np.nan
     agg["status"] = agg.apply(group_status, axis=1, thr=thr)
+    r_sel, r_n = agg.loc[ref, "selected"], agg.loc[ref, "n"]
+    agg["p_value"] = [np.nan if g == ref else fisher_p(row.selected, row.n, r_sel, r_n) for g, row in agg.iterrows()]
+    agg["significant"] = agg["p_value"] < ALPHA
+    agg["evidence"] = agg["p_value"].map(evidence)
+    agg["suppressed"] = agg["n"] < MIN_SHOW
     elig = agg.loc[elig.index]
 
     def gap(col):
@@ -246,11 +371,23 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
         warn = big[(big["impact_ratio"] >= thr) & (big["impact_ratio"] < 0.9)]
         proxies = DIM_PROXIES.get(r.dim.strip().lower(), f"any input that is closely linked to {L.lower()}")
 
+        weak = bad[~bad["significant"].astype(bool)]
+        bad = bad[bad["significant"].astype(bool)]
+        if len(weak):
+            recs.append(Rec("Medium", f"Possible gap for {', '.join(weak['group'])} ({L}) could be chance",
+                "; ".join(f"{x.group} employees get a top AI rating {pct(x.selection_rate)} of the time (ratio "
+                          f"{r2(x.impact_ratio)}, p = {x.p_value:.2f})" for x in weak.itertuples())
+                + f", compared with {pct(ref.selection_rate)} for {r.reference}. The ratio is below {thr}, but a gap "
+                  f"this size could arise by chance in groups of this size.",
+                ["Do not act on this result alone: pool more appraisal cycles or add the next cycle's data, then re-run.",
+                 "Meanwhile, spot-check a sample of these ratings with the managers concerned."]))
         if len(bad):
             names = ", ".join(bad["group"])
             finding = "; ".join(f"{x.group} employees get a top AI rating {pct(x.selection_rate)} of the time (ratio {r2(x.impact_ratio)})"
                                 for x in bad.itertuples())
             finding += f", compared with {pct(ref.selection_rate)} for {r.reference}."
+            finding += " The gap is unlikely to be chance (" + "; ".join(
+                f"p {'< 0.001' if x.p_value < 0.001 else '= ' + format(x.p_value, '.3f')}" for x in bad.itertuples()) + ")."
             if p.has_truth:
                 finding += " Managers rated the same groups top at " + "; ".join(
                     f"{pct(x.mgmt_rate)} ({x.group})" for x in bad.itertuples()) + f" vs {pct(ref.mgmt_rate)} ({r.reference})"
@@ -260,7 +397,7 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
                 finding += " On average the AI scores " + "; ".join(
                     f"{x.group} {pts(x.score_gap)}" for x in bad.itertuples()) + \
                     f" against the manager's score, vs {pts(ref.score_gap)} for {r.reference}."
-            recs.append(Rec("High", f"AI under-rates {names} ({L})", finding, [
+            recs.append(Rec("High", f"AI may be under-rating {names} ({L})", finding, [
                 f"Hold AI-suggested ratings for {names} employees for a manager calibration review before they are final.",
                 f"Check the AI's inputs for stand-ins for {L.lower()}, such as {proxies}, and remove or correct them.",
                 "Compare the AI's KPI, competency and behaviour scores for these groups with the managers' to find where the gap enters.",
@@ -310,9 +447,14 @@ def summary_text(results: list[DimResult], thr: float, p: Prepared) -> str:
     if not flagged:
         return f"No dimension falls below the {thr} impact-ratio threshold for AI {p.top_label.lower()} ratings."
     worst = min(results, key=lambda r: r.worst_di)
-    return (f"The AI rating tool shows adverse impact in {len(flagged)} of {len(results)} dimensions "
-            f"({', '.join(label(r.dim) for r in flagged)}). The lowest impact ratio is {r2(worst.worst_di)} "
-            f"({worst.worst_group}, {label(worst.dim)}).")
+    chance = [f"{x.group} ({label(r.dim)})" for r in flagged for x in r.groups.itertuples()
+              if x.n >= MIN_N and x.status == "bad" and not x.significant]
+    out = (f"The AI rating tool shows potential adverse impact in {len(flagged)} of {len(results)} dimensions "
+           f"({', '.join(label(r.dim) for r in flagged)}). The lowest impact ratio is {r2(worst.worst_di)} "
+           f"({worst.worst_group}, {label(worst.dim)}).")
+    if chance:
+        out += f" The gap for {', '.join(chance)} could be chance."
+    return out + (" This is a screening result, not proof of discrimination: investigate the causes before acting.")
 
 
 def method_text(thr: float, p: Prepared) -> str:
@@ -324,28 +466,64 @@ def method_text(thr: float, p: Prepared) -> str:
     return (f"A top rating means {p.top_label} (score {90 if p.top_label == 'Outstanding only' else HIGH_CUTOFF}+). "
             f"For each dimension, the share of employees the AI gave a top rating was compared across groups. The impact "
             f"ratio divides each group's rate by the highest group's rate (four-fifths rule, threshold {thr}). "
-            f"Demographic parity difference is the gap between the highest and lowest rates. {eo} Groups with fewer than "
-            f"{MIN_N} employees are excluded from summary figures. Retraining the AI model is out of scope; recommendations "
-            f"target the rating process, inputs and governance.")
+            f"Demographic parity difference is the gap between the highest and lowest rates. {eo} Each group's top-rating "
+            f"rate is compared with the reference group's using Fisher's exact test; a gap with p below {ALPHA} is marked "
+            f"'Likely real', otherwise 'Could be chance'. Groups with fewer than {MIN_N} employees are excluded from summary "
+            f"figures, and figures for groups under {MIN_SHOW} are hidden to protect individuals. The four-fifths rule is a "
+            f"screening test, not a legal finding: a flag means investigate, not that discrimination is proven. "
+            + ("Management ratings can carry their own bias, so equalised odds may understate or overstate the AI's "
+               "bias where managers are biased. " if p.has_truth else "")
+            + "Retraining the AI model is out of scope; recommendations target the rating process, inputs and governance.")
 
 
-def report_markdown(results: list[DimResult], p: Prepared, thr: float, source: str) -> str:
+def settings_notes(thr: float, top: str, dept: str = "All", dims: list[str] | None = None,
+                   default_dims: list[str] | None = None) -> list[str]:
+    """Plain-language notes for every setting that differs from the default, so a changed threshold or a filter
+    can never quietly change the verdict."""
+    notes = []
+    if abs(thr - DEFAULT_THR) > 1e-9:
+        notes.append(f"Impact-ratio threshold set to {thr:.2f} (default {DEFAULT_THR:.2f}); "
+                     f"{'fewer' if thr < DEFAULT_THR else 'more'} groups are flagged than with the default.")
+    if top != DEFAULT_TOP:
+        notes.append(f"Top rating defined as '{top}' (default '{DEFAULT_TOP}').")
+    if dept and dept != "All":
+        notes.append(f"Filtered to the {dept} department only; results do not cover the whole workforce.")
+    if dims and default_dims and list(dims) != list(default_dims):
+        notes.append(f"Dimensions chosen manually: {', '.join(label(d) for d in dims)} "
+                     f"(default {', '.join(label(d) for d in default_dims)}).")
+    return notes
+
+
+def _cell(x, f, col):
+    return "hidden" if getattr(x, "suppressed", False) else f(getattr(x, col))
+
+
+def report_markdown(results: list[DimResult], p: Prepared, thr: float, source: str,
+                    notes: list[str] | None = None) -> str:
     lines = [
         "# AI Bias Audit Report — Performance Ratings", "",
         f"{date.today().isoformat()} · {source} · {len(p.df):,} employees · "
         f"AI {p.top_label.lower()} rate {pct(p.df['decision'].mean())}"
         + (f" · Management {pct(p.df['qualified'].mean())}" if p.has_truth else ""), "",
-        "## Summary", "", summary_text(results, thr, p), "",
-        "## Method", "", method_text(thr, p), "",
-        "## Results by dimension",
     ]
+    if notes:
+        lines += ["**Non-default settings:** " + " ".join(notes), ""]
+    lines += ["## Summary", "", summary_text(results, thr, p), "",
+              "## Method", "", method_text(thr, p), ""]
+    if p.quality:
+        lines += ["## Data quality", ""] + [f"- {q['message']}" for q in p.quality] + [""]
+    lines += ["## Results by dimension"]
     for r in results:
         lines += ["", f"### {label(r.dim)} — {STATUS_TEXT[r.status]}", "",
                   f"Demographic parity difference {pct(r.dpd)} · Equalised odds difference {pct(r.eod)}", "",
-                  "| Group | Employees | AI top rate | Mgmt top rate | Impact ratio | AI − mgmt score | TPR | FPR |",
-                  "|---|---|---|---|---|---|---|---|"]
-        lines += [f"| {x.group} | {x.n} | {pct(x.selection_rate)} | {pct(x.mgmt_rate)} | {r2(x.impact_ratio)} | "
-                  f"{pts(x.score_gap)} | {pct(x.tpr)} | {pct(x.fpr)} |" for x in r.groups.itertuples()]
+                  "| Group | Employees | AI top rate | Mgmt top rate | Impact ratio | Chance? | AI − mgmt score | TPR | FPR |",
+                  "|---|---|---|---|---|---|---|---|---|"]
+        lines += [f"| {x.group} | {x.n} | {_cell(x, pct, 'selection_rate')} | {_cell(x, pct, 'mgmt_rate')} | "
+                  f"{_cell(x, r2, 'impact_ratio')} | {'' if x.suppressed or x.group == r.reference else x.evidence} | "
+                  f"{_cell(x, pts, 'score_gap')} | {_cell(x, pct, 'tpr')} | {_cell(x, pct, 'fpr')} |"
+                  for x in r.groups.itertuples()]
+        if r.groups["suppressed"].any():
+            lines += ["", f"Figures for groups with fewer than {MIN_SHOW} employees are hidden to protect individuals."]
     lines += ["", "## Remediation recommendations"]
     for rec in recommendations(results, thr, p):
         lines += ["", f"### [{rec.priority}] {rec.title}", "", rec.finding, ""] + [f"- {a}" for a in rec.actions]

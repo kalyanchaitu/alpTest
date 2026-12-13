@@ -190,7 +190,7 @@ details[open] > summary::before { transform: rotate(45deg); }
 
 /* flagged list */
 .flist { display: flex; flex-direction: column; margin: -6px -10px -10px; }
-.frow { display: grid; grid-template-columns: 128px minmax(140px, 1fr) minmax(220px, 2fr) 200px 96px; gap: 18px; align-items: center; padding: 14px 10px; border-radius: 10px; transition: background .12s; }
+.frow { display: grid; grid-template-columns: 190px minmax(130px, 1fr) minmax(220px, 2fr) 200px 96px; gap: 18px; align-items: center; padding: 14px 10px; border-radius: 10px; transition: background .12s; }
 .frow + .frow { border-top: 1px solid var(--border); }
 .frow:hover { background: var(--sunken); }
 .f-group { font-weight: 600; }
@@ -375,7 +375,7 @@ legend + * { clear: both; }
 @media (max-width: 1180px) {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .grid2 { grid-template-columns: minmax(0, 1fr); }
-  .frow { grid-template-columns: 120px 1fr 190px 80px; }
+  .frow { grid-template-columns: 186px 1fr 190px 80px; }
   .frow .f-text { grid-column: 1 / -1; grid-row: 2; }
 }
 @media (max-width: 860px) {
@@ -429,3 +429,17 @@ legend + * { clear: both; }
 .lib-doc li { display: flex; gap: 8px; align-items: center; }
 #library summary .muted, details.card summary .muted { font-weight: 400; }
 @media (max-width: 860px) { .sources { padding: 16px 18px 20px; } }
+
+/* ---- guardrail notices */
+.notices { border: 1px solid var(--border); border-radius: 12px; background: var(--sunken); margin: 18px 0 4px; }
+.notices.warn { border-color: var(--warn-line); background: var(--warn-bg); }
+.notices summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 9px; padding: 11px 14px; font-weight: 600; font-size: 13.5px; }
+.notices summary::-webkit-details-marker { display: none; }
+.notices summary .count { font-weight: 500; color: var(--ink-3); }
+.notices ul { margin: 0; padding: 0 14px 12px 36px; display: grid; gap: 6px; font-size: 13px; color: var(--ink-2); }
+.notices li b { color: var(--ink); font-weight: 600; }
+.notices li.warn::marker { color: var(--warn); }
+.ev { font-size: 12px; font-weight: 500; color: var(--ink-3); margin-top: 3px; }
+.ev.real { color: var(--bad); }
+.caveat { font-size: 12.5px; color: var(--ink-3); margin: 8px 0 0; }
+.mcell.hidden .mv { font-size: 13px; color: var(--ink-3); font-weight: 500; }

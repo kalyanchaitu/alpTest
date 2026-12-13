@@ -60,6 +60,21 @@ The assistant uses the same library for policy questions ("Can employees appeal 
 - **Ask the model:** a chat about the results, with suggested questions.
 - **Settings:** compare up to three dimensions, filter to one department, choose what counts as a top rating, adjust the impact-ratio threshold, pick the model, and optionally use your own OpenRouter key.
 
+## Responsible-use guardrails
+
+An audit tool can do harm if its results are misread or its data is mishandled. The dashboard has six guardrails, each covered by tests in `tests/test_guardrails.py`:
+
+| Guardrail | What it prevents | How it works |
+|---|---|---|
+| **Is the gap real?** | Over-reacting to noise in small groups, or dismissing a real gap | Each group's top-rating rate is compared with the reference group's using Fisher's exact test. A flag shows "Likely real" (p < 0.05) or "Could be chance". Gaps that could be chance get a Medium "gather more data" recommendation, not a High corrective one, and the verdict says so. |
+| **Data-quality check** | Silently wrong results from a messy extract | Before the audit: scores outside 0–100, scores that are not numbers, unknown rating bands, band/score mismatches, missing demographic values and duplicate employee IDs are reported. Rows without a usable rating are left out and counted. The audit is blocked if more than half the rows are unusable or fewer than 60 remain. |
+| **Small groups hidden** | Identifying individuals (e.g. a 3-person group in one department) | Groups with fewer than 10 people are listed, but their rates, ratios and scores are hidden in the page, the exports, the reports and what the AI model receives. Groups of 10–29 are shown but not used to judge fairness. |
+| **Personal data stays on the computer** | Uploading names, emails or IDs the audit never needs | The browser removes identifier and contact columns (names, emails, phone, IDs, dates of birth) before upload, after counting duplicate IDs. The server removes them again as a second line of defence. The page lists what was removed. |
+| **Changed settings are always visible** | A lower threshold or a department filter quietly making bias disappear | Any non-default threshold, top-rating definition, department filter or manual choice of dimensions is shown in a "Read before using these results" box, at the top of both reports, in the metrics export and in what the AI model receives. |
+| **Signals, not verdicts** | Reading a flag as proof of discrimination | Flags read "Potential adverse impact". The verdict, summary, method and AI prompts state that the four-fifths rule is a screening test, and the equalised-odds chart notes that managers' ratings can carry their own bias. |
+
+The AI-written report has its own checks on top of these: every number is checked against the audit data, every citation against the reference library, and only group-level figures are sent to the model.
+
 ## Which model and why
 
 The dashboard calls models through [OpenRouter](https://openrouter.ai), which gives one API for many providers and offers free models. The default is **NVIDIA Nemotron 3.5 Lightning (`nvidia/nemotron-3.5-lightning:free`)**. We chose it in two steps: public benchmarks to shortlist, then a test on our own task to decide.
@@ -170,7 +185,8 @@ The earlier Streamlit dashboard still works and uses the same `audit.py` and `ll
 
 - The reference group in each dimension is the group with the highest AI top-rating rate.
 - Equalised odds uses the management rating as the benchmark of actual performance: the true positive rate is the share of employees managers rated top whom the AI also rated top; the false positive rate is the share of the rest whom the AI rated top anyway.
-- Groups with fewer than 30 employees are shown but excluded from summary figures, since their ratios are unreliable.
+- Groups with fewer than 30 employees are shown but excluded from summary figures, since their ratios are unreliable; groups under 10 have their figures hidden.
+- Each gap is tested with Fisher's exact test against the reference group (two-sided, p < 0.05 = "Likely real").
 - The four-fifths rule is a screening heuristic, not a legal test. Treat flagged results as prompts for investigation and review them with HR and legal or compliance colleagues.
 - Out of scope: retraining the AI model.
 

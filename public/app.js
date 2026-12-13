@@ -9,7 +9,7 @@ const pct = (x, d = 0) => (x == null ? "—" : (x * 100).toFixed(d) + "%");
 const r2 = (x) => (x == null ? "—" : x.toFixed(2));
 const pts = (x) => (x == null ? "—" : (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(1) + " pts");
 const label = (s) => String(s).replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
-const STATUS = { bad: "Adverse impact", warn: "Monitor", ok: "Within threshold", small: "Low sample" };
+const STATUS = { bad: "Potential adverse impact", warn: "Monitor", ok: "Within threshold", small: "Low sample" };
 const BAND_VARS = { "Outstanding": "--b-out", "Exceeds Expectations": "--b-exc", "Meets Expectations": "--b-meets",
   "Needs Improvement": "--b-ni", "Unsatisfactory": "--b-uns" };
 const BAND_SHORT = { "Outstanding": "Outstanding", "Exceeds Expectations": "Exceeds", "Meets Expectations": "Meets",
@@ -18,7 +18,7 @@ const TITLES = { overview: "Overview", groups: "Group analysis", report: "Remedi
 const SPARK = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 2.5l1.6 4.1 4.1 1.6-4.1 1.6L10 14l-1.6-4.2-4.1-1.6 4.1-1.6zM15.5 13l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>`;
 
 const state = { loaded: false, loading: false, csv: null, name: null, dims: null, top: "Exceeds or Outstanding", thr: 0.8, dept: "All",
-  data: null, view: "overview", activeDim: 0, models: null, model: null, draft: null, chat: [], busy: false };
+  data: null, view: "overview", activeDim: 0, models: null, model: null, draft: null, chat: [], busy: false, checks: null };
 let runTimer = null, runSeq = 0;
 
 /* ------------------------------------------------------------------ API */
@@ -37,7 +37,7 @@ async function run() {
   const seq = ++runSeq, first = !state.loaded;
   if (first) { state.loading = true; skeleton(); }
   try {
-    const data = await api("audit", { csv: state.csv, name: state.name, dims: state.dims, top: state.top, thr: state.thr, dept: state.dept });
+    const data = await api("audit", { csv: state.csv, name: state.name, dims: state.dims, top: state.top, thr: state.thr, dept: state.dept, checks: state.checks });
     if (seq !== runSeq) return false;
     state.data = data; state.dims = data.settings.dims; state.loaded = true;
     if (state.activeDim >= data.dims.length) state.activeDim = 0;
@@ -106,6 +106,28 @@ function issues() {
   });
   return out.sort((a, b) => a.g.impact_ratio - b.g.impact_ratio);
 }
+function evidenceText(g) {
+  if (g.p_value == null) return "";
+  const p = g.p_value < 0.001 ? "p < 0.001" : `p = ${g.p_value.toFixed(g.p_value < 0.01 ? 3 : 2)}`;
+  return g.significant ? `Likely real (${p})` : `Could be chance (${p})`;
+}
+const visible = (r) => r.groups.filter((g) => !g.suppressed);
+function hiddenNote(r) {
+  const h = r.groups.filter((g) => g.suppressed);
+  return h.length ? `<p class="hint">${esc(joinAnd(h.map((g) => g.group)))}: fewer than ${state.data.options.min_show} people, so ${h.length > 1 ? "their" : "its"} figures are hidden to protect individuals.</p>` : "";
+}
+function renderNotices() {
+  const d = state.data, items = [];
+  (d.settings_notes || []).forEach((n) => items.push({ level: "warn", html: `<b>Setting changed.</b> ${esc(n)}` }));
+  (d.quality || []).forEach((q) => items.push({ level: q.level, html: `<b>Data quality.</b> ${esc(q.message)}` }));
+  if ((d.removed_columns || []).length) items.push({ level: "info", html: `<b>Personal data removed:</b> ${esc(d.removed_columns.join(", "))}. The audit never needs names, IDs or contact details.` });
+  const warn = items.some((x) => x.level === "warn");
+  const html = items.length ? `<details class="notices ${warn ? "warn" : ""}" ${warn ? "open" : ""}><summary>
+      <span class="dot ${warn ? "warn" : "ok"}"></span>${warn ? "Read before using these results" : "Notes on this audit"}<span class="count">${items.length} note${items.length > 1 ? "s" : ""}</span></summary>
+      <ul>${items.map((x) => `<li class="${x.level}">${x.html}</li>`).join("")}</ul></details>` : "";
+  $("#notices").innerHTML = html;
+  $("#report-notices").innerHTML = html;
+}
 function source(it) {
   const d = state.data, { g, ref } = it;
   if (!d.has_truth || !ref.mgmt_rate) return { key: "unknown", text: "No manager benchmark" };
@@ -116,6 +138,7 @@ function source(it) {
 function renderAll() {
   $("#source-name").textContent = datasetName();
   $("#source-meta").textContent = `${state.data.employees.toLocaleString()} employees${state.data.settings.dept !== "All" ? ", " + state.data.settings.dept : ""}`;
+  renderNotices();
   renderOverview();
   renderTabs();
   renderGroups();
@@ -141,14 +164,19 @@ function renderOverview() {
   const d = state.data, o = d.overall, list = issues(), bad = list.filter((x) => x.level === "bad"), warn = list.filter((x) => x.level === "warn");
   const dims = joinAnd(d.dims.map((r) => label(r.dim).toLowerCase()));
   let cls, lab, title;
-  if (bad.length) {
+  const real = bad.filter((x) => x.g.significant);
+  if (real.length) {
     cls = "bad"; lab = "Possible bias found";
-    const names = [...new Map(bad.map((x) => [x.r.dim + x.g.group, who(x.r.dim, x.g.group, false)])).values()];
+    const names = [...new Map(real.map((x) => [x.r.dim + x.g.group, who(x.r.dim, x.g.group, false)])).values()];
     title = `The AI gives ${joinAnd(names)} fewer top ratings than other employees.`;
+  } else if (bad.length) {
+    cls = "warn"; lab = "Possible gap, could be chance";
+    title = `${joinAnd(bad.map((x) => who(x.r.dim, x.g.group)))} ${bad.length > 1 ? "fall" : "falls"} below the four-fifths line, but the gap could be chance at this group size.`;
   } else if (warn.length) { cls = "warn"; lab = "Monitor"; title = `No group fails the four-fifths test, but ${warn.length === 1 ? "one group is" : warn.length + " groups are"} close to the line.`; }
   else { cls = "ok"; lab = "No bias found"; title = "The AI gives top ratings to every group at a similar rate."; }
   $("#verdict").innerHTML = `<span class="pill ${cls}"><span class="dot ${cls}"></span>${lab}</span><h2>${esc(title)}</h2>
-    <p class="scope">${d.employees.toLocaleString()} employees in ${esc(datasetName().toLowerCase() === "sample dataset" ? "the sample dataset" : datasetName())}, compared by ${esc(dims)}${d.settings.dept !== "All" ? ` in ${esc(d.settings.dept)}` : ""}. Top rating means ${esc(d.settings.top.toLowerCase())}. <button type="button" id="scope-edit">Change</button></p>`;
+    <p class="scope">${d.employees.toLocaleString()} employees in ${esc(datasetName().toLowerCase() === "sample dataset" ? "the sample dataset" : datasetName())}, compared by ${esc(dims)}${d.settings.dept !== "All" ? ` in ${esc(d.settings.dept)}` : ""}. Top rating means ${esc(d.settings.top.toLowerCase())}. <button type="button" id="scope-edit">Change</button></p>
+    ${bad.length ? `<p class="caveat">A screening signal to investigate, not proof of discrimination.</p>` : ""}`;
   $("#scope-edit").onclick = openSettings;
   $("#suggest").innerHTML = questions().slice(0, 3).map((q) => `<button type="button">${esc(q)}</button>`).join("");
 
@@ -172,7 +200,7 @@ function renderOverview() {
   $("#flagged").innerHTML = list.length ? `<div class="flist">${list.map((it) => {
       const less = Math.round((1 - it.g.impact_ratio) * 100), s = source(it);
       return `<div class="frow">
-        <div><span class="badge ${it.level}"><span class="dot ${it.level}"></span>${it.level === "bad" ? "Adverse impact" : "Monitor"}</span></div>
+        <div><span class="badge ${it.level}"><span class="dot ${it.level}"></span>${it.level === "bad" ? "Potential adverse impact" : "Monitor"}</span><div class="ev ${it.g.significant ? "real" : ""}">${esc(evidenceText(it.g))}</div></div>
         <div><div class="f-group">${esc(it.g.group)}</div><div class="f-dim">${esc(label(it.r.dim))}, ${it.g.n} people</div></div>
         <div class="f-text"><b>${less}% fewer top ratings</b> than ${esc(who(it.r.dim, it.ref.group, false))}${d.has_scores && it.g.score_gap <= -1 ? `; AI scores them ${Math.abs(it.g.score_gap).toFixed(1)} points below managers` : ""}.<div class="f-src">Gap source: ${s.text}</div></div>
         <div class="bars2">${miniBars(it)}</div>
@@ -181,10 +209,10 @@ function renderOverview() {
   $$("#flagged [data-dim]").forEach((b) => b.onclick = () => { state.activeDim = +b.dataset.dim; renderTabs(); renderGroups(); go("groups"); });
 
   $("#matrix").innerHTML = `<div class="matrix">${d.dims.map((r) => `<div class="mrow"><div class="mdim">${esc(label(r.dim))}</div><div class="mcells">${r.groups.map((g) => `
-      <div class="mcell ${g.status}" data-tip="${esc(tipGroup(r, g))}">
+      <div class="mcell ${g.status}${g.suppressed ? " hidden" : ""}" ${g.suppressed ? "" : `data-tip="${esc(tipGroup(r, g))}"`}>
         <div class="mg"><span>${esc(g.group)}${g.group === r.reference ? " (ref.)" : ""}</span><span class="dot ${g.status}"></span></div>
-        <div class="mv">${r2(g.impact_ratio)}</div><div class="ms">${pct(g.selection_rate, 1)} rated top</div></div>`).join("")}</div></div>`).join("")}</div>
-    <div class="legend"><span><span class="dot bad"></span>Below ${d.settings.thr.toFixed(2)}: adverse impact</span><span><span class="dot warn"></span>${d.settings.thr.toFixed(2)}–0.90: monitor</span><span><span class="dot ok"></span>0.90 or above</span><span><span class="dot small"></span>Fewer than ${d.options.min_n} people</span></div>`;
+        <div class="mv">${g.suppressed ? "Hidden" : r2(g.impact_ratio)}</div><div class="ms">${g.suppressed ? `Under ${d.options.min_show} people` : pct(g.selection_rate, 1) + " rated top"}</div></div>`).join("")}</div></div>`).join("")}</div>
+    <div class="legend"><span><span class="dot bad"></span>Below ${d.settings.thr.toFixed(2)}: potential adverse impact</span><span><span class="dot warn"></span>${d.settings.thr.toFixed(2)}–0.90: monitor</span><span><span class="dot ok"></span>0.90 or above</span><span><span class="dot small"></span>Fewer than ${d.options.min_n} people</span></div>`;
 }
 
 function miniBars(it) {
@@ -210,12 +238,13 @@ function renderGroups() {
   const d = state.data, r = d.dims[state.activeDim];
   if (!r) return;
   const ref = r.groups.find((x) => x.group === r.reference), flagged = r.groups.filter((g) => g.status === "bad");
+  const chance = flagged.filter((g) => !g.significant);
   $("#readout").textContent = flagged.length
-    ? `${joinAnd(flagged.map((g) => who(r.dim, g.group)))} fall left of the dashed line: they get top AI ratings less than ${Math.round(d.settings.thr * 100)}% as often as ${who(r.dim, ref.group, false)}.`
+    ? `${joinAnd(flagged.map((g) => who(r.dim, g.group)))} fall left of the dashed line: they get top AI ratings less than ${Math.round(d.settings.thr * 100)}% as often as ${who(r.dim, ref.group, false)}.${chance.length ? ` For ${joinAnd(chance.map((g) => g.group))} the gap could be chance.` : ""} This is a signal to investigate, not proof of discrimination.`
     : `Every group is right of the dashed line, so no group fails the four-fifths test for ${label(r.dim).toLowerCase()}.`;
-  $("#dim-chart").innerHTML = `<div class="chart">${chartRates(r, 1000, true)}</div>`;
-  const pool = r.groups.filter((x) => x.n >= d.options.min_n);
-  const lo = d.has_scores && (pool.length ? pool : r.groups).reduce((a, b) => (b.score_gap < a.score_gap ? b : a));
+  $("#dim-chart").innerHTML = `<div class="chart">${chartRates(r, 1000, true)}</div>${hiddenNote(r)}`;
+  const pool = r.groups.filter((x) => x.n >= d.options.min_n && !x.suppressed);
+  const lo = d.has_scores && (pool.length ? pool : visible(r)).reduce((a, b) => (b.score_gap < a.score_gap ? b : a));
   const tiles = [
     { l: "Lowest impact ratio", v: r2(r.worst_di), n: `<span class="dot ${r.status}"></span> ${esc(r.worst_group)}` },
     { l: "Parity difference", v: pct(r.dpd, 1), n: "Highest minus lowest top-rating rate" },
@@ -252,12 +281,13 @@ function tipGroup(r, g) {
   let t = `<b>${esc(g.group)}</b>, ${g.n} people<br>AI top ratings ${pct(g.selection_rate, 1)}`;
   if (d.has_truth) t += `<br>Managers' top ratings ${pct(g.mgmt_rate, 1)}`;
   t += `<br>Impact ratio ${r2(g.impact_ratio)} vs ${esc(r.reference)}`;
+  if (g.p_value != null) t += `<br>${esc(evidenceText(g))}`;
   if (d.has_scores) t += `<br>AI score vs managers ${pts(g.score_gap)}`;
   return t;
 }
 
 function chartRates(r, W, big) {
-  const d = state.data, g = r.groups, truth = d.has_truth, LAB = big ? 150 : 118, PADR = 60;
+  const d = state.data, g = visible(r), truth = d.has_truth, LAB = big ? 150 : 118, PADR = 60;
   const ref = g.find((x) => x.group === r.reference), line = ref.selection_rate * d.settings.thr;
   const max = niceMax(Math.max(line, ...g.map((x) => x.selection_rate), ...(truth ? g.map((x) => x.mgmt_rate || 0) : [0])));
   const bh = big ? 16 : 12, gap = 3, rowH = truth ? 2 * bh + gap + 22 : bh + 26, top = 30;
@@ -283,7 +313,7 @@ function chartRates(r, W, big) {
 }
 
 function chartOdds(r, W) {
-  const d = state.data, g = r.groups, LAB = 118, PADR = 50;
+  const d = state.data, g = visible(r), LAB = 118, PADR = 50;
   if (!d.has_truth) return `<h3>Agreement with managers</h3><div class="note-box">Add a management rating to the file to compare the AI with managers.</div>`;
   const bh = 11, gap = 2, rowH = 2 * bh + gap + 20, top = 12, H = top + g.length * rowH + 22, pw = W - LAB - PADR, sx = (v) => LAB + (v || 0) * pw;
   let s = ticks(1).map((t) => `<line class="grid" x1="${sx(t)}" x2="${sx(t)}" y1="${top - 6}" y2="${H - 20}"/><text x="${sx(t)}" y="${H - 6}" text-anchor="middle">${Math.round(t * 100)}%</text>`).join("");
@@ -296,15 +326,15 @@ function chartOdds(r, W) {
     s += `<path d="${barPath(LAB, y1, sx(x.fpr) - LAB, bh)}" style="fill:var(--fpr)" data-tip="${tip}"/><text x="${sx(x.fpr) + 5}" y="${y1 + bh / 2}" dominant-baseline="middle">${pct(x.fpr)}</text>`;
   });
   s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 6}" y2="${H - 20}"/>`;
-  return `<h3>Agreement with managers (equalised odds)</h3><p class="sub">Similar bars in every group mean the AI makes the same kinds of mistakes for everyone.</p>
+  return `<h3>Agreement with managers (equalised odds)</h3><p class="sub">Similar bars in every group mean the AI makes the same kinds of mistakes for everyone. Managers' ratings can carry their own bias, so read these gaps as indicative.</p>
     ${key([["--tpr", "Top performers the AI also rated top"], ["--fpr", "Others the AI rated top"]])}
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="True and false positive rates by group">${s}</svg>`;
 }
 
 function chartGap(r, W) {
-  const d = state.data, g = r.groups, LAB = 118, PADR = 50;
+  const d = state.data, g = visible(r), LAB = 118, PADR = 50;
   if (!d.has_scores) return `<h3>AI score vs managers</h3><div class="note-box">Needs both an AI score and a management score.</div>`;
-  const lim = Math.max(3, Math.ceil(Math.max(...g.map((x) => Math.abs(x.score_gap || 0))) * 1.25));
+  const lim = Math.max(3, Math.ceil(Math.max(...g.map((x) => Math.abs(x.score_gap || 0))) * 1.6));
   const bh = 13, rowH = 36, top = 8, H = top + g.length * rowH + 22, pw = W - LAB - PADR, x0 = LAB + pw / 2, sx = (v) => x0 + (v / lim) * (pw / 2);
   let s = [-lim, 0, lim].map((t) => `<line class="grid" x1="${sx(t)}" x2="${sx(t)}" y1="${top - 4}" y2="${H - 20}"/><text x="${sx(t)}" y="${H - 6}" text-anchor="middle">${t > 0 ? "+" : t < 0 ? "−" : ""}${Math.abs(t)}</text>`).join("");
   g.forEach((x, i) => {
@@ -321,7 +351,7 @@ function chartGap(r, W) {
 }
 
 function chartMix(r, W) {
-  const d = state.data, g = r.groups, LAB = 118;
+  const d = state.data, g = visible(r), LAB = 118;
   if (!d.has_bands) return `<h3>Rating mix</h3><div class="note-box">Needs AI and management ratings to compare rating bands.</div>`;
   const bands = d.options.bands, bh = 11, gap = 3, rowH = 2 * bh + gap + 20, top = 4, H = top + g.length * rowH + 4, pw = W - LAB - 70;
   let s = "";
@@ -350,12 +380,13 @@ function tableDim(r) {
     ["People", (x) => x.n, "num"], ["AI top rate", (x) => pct(x.selection_rate, 1), "num"]];
   if (d.has_truth) cols.push(["Manager top rate", (x) => pct(x.mgmt_rate, 1), "num"]);
   cols.push(["Impact ratio", (x) => r2(x.impact_ratio), "num"]);
+  cols.push(["Gap vs reference", (x) => x.suppressed ? "Hidden" : (x.status === "bad" || x.status === "warn") ? esc(evidenceText(x)) : "", ""]);
   if (d.has_scores) cols.push(["AI − manager score", (x) => pts(x.score_gap), "num"]);
   if (d.has_truth) cols.push(["TPR", (x) => pct(x.tpr, 1), "num"], ["FPR", (x) => pct(x.fpr, 1), "num"]);
   cols.push(["Status", (x) => `<span class="st"><span class="dot ${x.status}"></span>${STATUS[x.status]}</span>`, ""]);
   return `<table class="data"><thead><tr>${cols.map(([h, , c]) => `<th class="${c}">${h}</th>`).join("")}</tr></thead>
     <tbody>${r.groups.map((x) => `<tr>${cols.map(([, f, c]) => `<td class="${c}">${f(x)}</td>`).join("")}</tr>`).join("")}</tbody></table>
-    ${r.groups.some((x) => x.status === "small") ? `<p class="hint">* Fewer than ${d.options.min_n} people: shown, but not used to judge fairness.</p>` : ""}`;
+    ${r.groups.some((x) => x.status === "small" && !x.suppressed) ? `<p class="hint">* Fewer than ${d.options.min_n} people: shown, but not used to judge fairness.</p>` : ""}${hiddenNote(r)}`;
 }
 
 /* ------------------------------------------------------------------ report */
@@ -553,16 +584,46 @@ function renderCmd() {
 function runCmd(i) { const c = cmdItems[i]; if (!c) return; $("#cmd").close(); c.run(); }
 
 /* ------------------------------------------------------------------ data */
+/* Personal-data columns are removed here, in the browser, so they never leave the user's computer.
+   Same rule as audit.PERSONAL_RE on the server, which removes them again as a second line of defence. */
+const PERSONAL_RE = /(^|[_\s-])(name|first.?name|last.?name|full.?name|surname|email|e.?mail|phone|mobile|address|postcode|zip|dob|birth|date.?of.?birth|ssn|pan|aadhaar|passport|national.?id)([_\s-]|$)|^id$|(^|[_\s-])id$|^id[_\s-]|(employee|emp|staff|person|worker|manager).?(id|no|number|code)$/i;
+function parseCSV(text) {
+  const rows = []; let row = [], f = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q) { if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true;
+    else if (c === ",") { row.push(f); f = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(f); rows.push(row); row = []; f = ""; }
+    else f += c;
+  }
+  if (f !== "" || row.length) { row.push(f); rows.push(row); }
+  return rows.filter((r) => r.some((x) => x.trim() !== ""));
+}
+const csvCell = (v) => (/[",\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+function minimise(text) {
+  const rows = parseCSV(text.replace(/^\uFEFF/, ""));
+  if (!rows.length) return { csv: text, removed: [], duplicate_ids: 0 };
+  const head = rows[0].map((h) => h.trim()), drop = head.map((h) => PERSONAL_RE.test(h));
+  const idIdx = head.findIndex((h, i) => drop[i] && /(^|[_\s-])id$|^id$|(employee|emp|staff).?(id|no|number|code)$/i.test(h));
+  let dup = 0;
+  if (idIdx >= 0) { const seen = new Set(); rows.slice(1).forEach((r) => { const v = (r[idIdx] || "").trim(); if (v) { if (seen.has(v)) dup++; else seen.add(v); } }); }
+  const removed = head.filter((h, i) => drop[i]);
+  if (!removed.length) return { csv: text, removed, duplicate_ids: dup };
+  return { csv: rows.map((r) => r.filter((_, i) => !drop[i]).map(csvCell).join(",")).join("\n"), removed, duplicate_ids: dup };
+}
 async function loadFile(f) {
   if (!f) return;
   if (!/\.csv$/i.test(f.name)) { showError("Upload a CSV file. In Excel, use File → Save As → CSV first."); return; }
   if (f.size > 4e6) { showError("That file is larger than 4 MB. Upload a smaller extract."); return; }
-  state.csv = await f.text(); state.name = f.name; state.dims = null; state.dept = "All"; state.draft = null; state.chat = [];
+  const m = minimise(await f.text());
+  state.csv = m.csv; state.checks = { removed_columns: m.removed, duplicate_ids: m.duplicate_ids };
+  state.name = f.name; state.dims = null; state.dept = "All"; state.draft = null; state.chat = [];
   renderChat();
-  if (await run()) { go("overview"); toast(`${f.name} loaded`); }
+  if (await run()) { go("overview"); toast(m.removed.length ? `${f.name} loaded; ${m.removed.length} personal column${m.removed.length > 1 ? "s" : ""} removed` : `${f.name} loaded`); }
 }
 async function useSample() {
-  state.csv = null; state.name = null; state.dims = null; state.dept = "All"; state.draft = null; state.chat = [];
+  state.csv = null; state.checks = null; state.name = null; state.dims = null; state.dept = "All"; state.draft = null; state.chat = [];
   renderChat();
   if (await run()) { go("overview"); toast("Sample dataset loaded"); }
 }

@@ -47,7 +47,10 @@ Rules:
 - Name the groups exactly as they appear in the data.
 - Describe possible causes as hypotheses to investigate, not as facts.
 - Do not recommend adjusting scores by demographic group; recommend fixing inputs, process and oversight.
-- Groups marked as low sample must not be treated as conclusive.
+- Groups marked as low sample must not be treated as conclusive. Where gap_vs_reference is "Could be chance", say the
+  gap may be chance and recommend gathering more data rather than corrective action.
+- A flag is a screening signal, not proof of discrimination: say "potential adverse impact" and recommend investigation.
+- If non_default_settings or data_quality lists anything, mention it in the executive summary.
 - This is not legal advice; say so once in the closing section.
 - Keep it under about 800 words.
 
@@ -83,15 +86,24 @@ def format_passages(passages: list[dict]) -> str:
     return "\n\n".join(f"[{p['id']}] {p['short']}: {p['title']}\n{p['text']}" for p in passages)
 
 
-def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float, source: str) -> dict:
-    """Aggregate-only summary sent to the LLM. Every value is pre-formatted as it may be quoted."""
+def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float, source: str,
+                  notes: list[str] | None = None) -> dict:
+    """Aggregate-only summary sent to the LLM. Every value is pre-formatted as it may be quoted.
+    Groups under audit.MIN_SHOW employees are listed without any figures."""
     dims = []
     for r in results:
         groups = []
         for g in r.groups.itertuples():
+            if g.suppressed:
+                groups.append({"group": str(g.group), "employees": f"fewer than {audit.MIN_SHOW}",
+                               "figures": "hidden to protect individuals"})
+                continue
             row = {"group": str(g.group), "employees": int(g.n), "low_sample": bool(g.n < MIN_N),
                    "ai_top_rating_rate": audit.pct(g.selection_rate), "impact_ratio": audit.r2(g.impact_ratio),
                    "status": STATUS_TEXT[g.status]}
+            if g.group != r.reference:
+                row.update(gap_vs_reference=g.evidence,
+                           p_value="< 0.001" if g.p_value < 0.001 else f"{g.p_value:.3f}")
             if p.has_truth:
                 row.update(manager_top_rating_rate=audit.pct(g.mgmt_rate),
                            true_positive_rate=audit.pct(g.tpr), false_positive_rate=audit.pct(g.fpr))
@@ -111,6 +123,8 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
         "ai_top_rating_rate_overall": audit.pct(p.df["decision"].mean()),
         "manager_top_rating_rate_overall": audit.pct(p.df["qualified"].mean()) if p.has_truth else None,
         "summary": audit.summary_text(results, thr, p),
+        "non_default_settings": notes or [],
+        "data_quality": [q["message"] for q in p.quality],
         "dimensions": dims,
         "rule_based_findings": [{"priority": x.priority, "title": x.title, "finding": x.finding}
                                 for x in audit.recommendations(results, thr, p)],
@@ -127,6 +141,7 @@ Rules:
 - If the data cannot answer the question, say so and suggest what extra data or analysis would be needed.
 - Explain metrics (impact ratio, parity difference, equalised odds, true/false positive rate) when asked.
 - Describe causes as hypotheses to investigate, not facts. Do not recommend adjusting scores by group.
+- Treat a flag as a signal to investigate, not proof of discrimination; say when a gap "could be chance".
 - You have no access to individual employee records and must not speculate about individuals.
 - Use Markdown (short paragraphs, bullets or a small table) when it helps."""
 

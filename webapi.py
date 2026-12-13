@@ -138,40 +138,75 @@ def run_audit(body: dict) -> dict:
     dims = dims or None
     if dims is None and dept_col and dept != "All":
         dims = [c for c in candidates if c != dept_col][:3] or None
+    default_dims = [c for c in candidates if c != (dept_col if dept != "All" else None)][:3]
     try:
         p = audit.prepare(raw, dims, top)
     except ValueError as e:
         raise ApiError(str(e))
 
+    # Checks the browser ran before it removed identifier columns (e.g. duplicate employee IDs).
+    checks = body.get("checks") or {}
+    try:
+        dup = int(checks.get("duplicate_ids") or 0)
+    except (TypeError, ValueError):
+        dup = 0
+    if dup > 0:
+        p.quality.insert(0, {"level": "warn", "message": (f"{dup} employee ID appears" if dup == 1 else f"{dup} employee IDs appear")
+                                                         + " more than once; duplicated rows can over-weight some "
+                                                           "employees. Check the extract."})
+    removed = [str(c)[:60] for c in (checks.get("removed_columns") or [])][:30]
+    removed += [c for c in raw.columns if audit.is_personal(c) and c not in removed]   # e.g. the sample's IDs
+
+    notes = audit.settings_notes(thr, top, dept, p.dims, default_dims)
     results = [audit.analyse(p, d, thr) for d in p.dims]
     recs = audit.recommendations(results, thr, p)
-    payload = llm_report.build_payload(results, p, thr, source)
+    payload = llm_report.build_payload(results, p, thr, source, notes)
     worst = min(results, key=lambda r: r.worst_di)
 
+    hidden_cols = ["selected", "mgmt_top", "selection_rate", "mgmt_rate", "impact_ratio", "ai_avg", "mgmt_avg",
+                   "score_gap", "tpr", "fpr", "p_value", "significant", "evidence"]
     dims_out = []
     for r in results:
-        groups = r.groups.drop(columns=["tp", "fn", "fp", "tn"], errors="ignore")
+        groups = r.groups.drop(columns=["tp", "fn", "fp", "tn"], errors="ignore").copy()
+        small = groups["suppressed"].astype(bool)
+        for c in hidden_cols:
+            if c in groups:
+                groups[c] = groups[c].astype(object).where(~small, None)
+        hidden = set(groups.loc[small, "group"].astype(str))
         dist = {}
         if p.has_bands:
             d = audit.rating_distribution(p, r.dim)
             for row in d.itertuples():
-                dist.setdefault(str(row.group), {}).setdefault(row.source, {})[row.band] = float(row.share)
+                if str(row.group) not in hidden:
+                    dist.setdefault(str(row.group), {}).setdefault(row.source, {})[row.band] = float(row.share)
         dims_out.append({
             "dim": r.dim, "label": audit.label(r.dim), "status": r.status, "status_text": audit.STATUS_TEXT[r.status],
             "reference": r.reference, "dpd": r.dpd, "eod": r.eod, "tpr_gap": r.tpr_gap, "fpr_gap": r.fpr_gap,
             "worst_group": r.worst_group, "worst_di": r.worst_di,
             "groups": groups.to_dict(orient="records"), "distribution": dist})
 
-    metrics_csv = pd.concat([r.groups.assign(dimension=r.dim) for r in results])[
-        ["dimension", "group", "n", "selected", "selection_rate", "mgmt_rate", "impact_ratio", "ai_avg",
-         "mgmt_avg", "score_gap", "tpr", "fpr", "status"]].to_csv(index=False)
+    mt = pd.concat([r.groups.assign(dimension=r.dim) for r in results])
+    num_cols = ["selected", "selection_rate", "mgmt_rate", "impact_ratio", "p_value", "evidence", "ai_avg",
+                "mgmt_avg", "score_gap", "tpr", "fpr"]
+    mt[num_cols] = mt[num_cols].astype(object).where(~mt["suppressed"].astype(bool), "hidden (under 10)")
+    mt = mt.assign(threshold=thr, top_rating=top, filter="All departments" if dept == "All" else dept,
+                   dataset=source)
+    metrics_csv = mt[["dimension", "group", "n", "selected", "selection_rate", "mgmt_rate", "impact_ratio", "p_value",
+                      "evidence", "ai_avg", "mgmt_avg", "score_gap", "tpr", "fpr", "status", "threshold", "top_rating",
+                      "filter", "dataset"]].to_csv(index=False)
 
     return clean({
         "source": source,
         "employees": len(p.df),
         "settings": {"dims": p.dims, "top": top, "thr": thr, "dept": dept},
+        "defaults": {"dims": default_dims, "top": audit.DEFAULT_TOP, "thr": audit.DEFAULT_THR, "dept": "All"},
+        "settings_notes": notes,
+        "quality": p.quality,
+        "excluded_rows": p.excluded,
+        "removed_columns": removed,
         "options": {"candidates": candidates, "dept_column": dept_col, "departments": dept_values,
-                    "top_options": list(audit.TOP_BANDS), "bands": audit.BANDS, "min_n": audit.MIN_N},
+                    "top_options": list(audit.TOP_BANDS), "bands": audit.BANDS, "min_n": audit.MIN_N,
+                    "min_show": audit.MIN_SHOW, "alpha": audit.ALPHA},
         "has_truth": p.has_truth, "has_scores": p.has_scores, "has_bands": p.has_bands,
         "overall": {"ai_top_rate": float(p.df["decision"].mean()),
                     "mgmt_top_rate": float(p.df["qualified"].mean()) if p.has_truth else None,
@@ -182,7 +217,7 @@ def run_audit(body: dict) -> dict:
         "method": audit.method_text(thr, p),
         "recommendations": [{"priority": x.priority, "title": x.title, "finding": x.finding, "actions": x.actions}
                             for x in recs],
-        "report_md": audit.report_markdown(results, p, thr, source),
+        "report_md": audit.report_markdown(results, p, thr, source, notes),
         "metrics_csv": metrics_csv,
         "payload": payload,
         "passages": kb.retrieve(payload),
