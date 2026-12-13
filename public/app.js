@@ -82,7 +82,7 @@ function route() {
   $("#top-crumb").hidden = !state.loaded;
   $("#nav-hint").hidden = state.loaded;
   $(".top").hidden = !state.loaded;
-  document.title = state.loaded ? `${TITLES[state.view]} · Fairness Auditor` : "Fairness Auditor · HR decision intelligence";
+  document.title = state.loaded ? `${TITLES[state.view]} · Fairness Auditor` : "Fairness Auditor for AI performance ratings";
 }
 function go(view) { if (location.hash !== "#" + view) location.hash = view; else route(); window.scrollTo(0, 0); }
 function datasetName() { return state.csv ? state.name : "Sample dataset"; }

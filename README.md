@@ -1,4 +1,4 @@
-# Fairness Auditor: HR decision intelligence
+# Fairness Auditor for AI performance ratings
 
 A lightweight web dashboard that checks an AI tool's performance rating recommendations for demographic bias. It compares the **AI recommendation** with a **reference rating** across gender, age group and region, shows where the AI treats groups differently, drafts a remediation report with an LLM, and lets HR ask the model questions about the results.
 
