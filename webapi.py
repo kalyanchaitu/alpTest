@@ -41,7 +41,7 @@ MAX_CSV_BYTES = 4_000_000
 MAX_PAYLOAD_BYTES = 80_000
 MAX_TURNS = 12
 MAX_MESSAGE_CHARS = 4_000
-LLM_TIMEOUT_S = 48   # Vercel stops the function at 60 s; leave room to reply
+LLM_TIMEOUT_S = 105  # Vercel stops the function at 120 s (vercel.json); leave room to reply
 
 # Shown if OpenRouter's model list can't be fetched. Checked against OpenRouter's list on 7 Dec 2026.
 FALLBACK_MODELS = [

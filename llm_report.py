@@ -183,7 +183,7 @@ def call_openrouter(messages: list[dict], api_key: str, model: str = DEFAULT_MOD
         data = pool.submit(fetch).result(timeout=timeout)
     except concurrent.futures.TimeoutError as e:
         raise LLMError(f"The model did not finish within {timeout} seconds (free models are sometimes slow). "
-                       "Try again, or pick a faster model in Settings, such as Nemotron Lightning.") from e
+                       "Try again in a minute, or pick another model in Settings.") from e
     except urllib.error.HTTPError as e:
         detail = ""
         try:

@@ -374,7 +374,7 @@ async function draftReport() {
   const btn = $("#draft-btn"), status = $("#draft-status");
   state.busy = true; btn.disabled = true; $("#go-report").disabled = true; state.draft = null; renderDraft();
   const t0 = Date.now();
-  const tick = () => { status.hidden = false; status.innerHTML = `<span class="spin"></span>Writing with ${esc(modelName(state.model))}… ${Math.round((Date.now() - t0) / 1000)}s. Free models can take up to a minute.`; };
+  const tick = () => { status.hidden = false; status.innerHTML = `<span class="spin"></span>Writing with ${esc(modelName(state.model))}… ${Math.round((Date.now() - t0) / 1000)}s. Free models can take up to two minutes.`; };
   tick(); const timer = setInterval(tick, 1000);
   try {
     const res = await api("report", { payload: state.data.payload, model: state.model });

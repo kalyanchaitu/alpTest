@@ -6,7 +6,7 @@
   ],
   "functions": {
     "api/index.py": {
-      "maxDuration": 60,
+      "maxDuration": 120,
       "excludeFiles": "{tests/**,streamlit_app/**,public/**,.devcontainer/**,**/__pycache__/**}"
     }
   }
