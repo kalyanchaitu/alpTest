@@ -28,7 +28,7 @@ def test_library_loads_with_unique_ids():
 def test_bm25_ranks_the_obvious_section_first():
     top = kb.index().search("employee appeal human review of rating", 1)[0][0]
     assert top.id == "POL-8"
-    top = kb.index().search("four-fifths rule impact ratio", 1)[0][0]
+    top = kb.index().search("four-fifths rule disparate impact ratio", 1)[0][0]
     assert top.id == "FAIR-1"
 
 

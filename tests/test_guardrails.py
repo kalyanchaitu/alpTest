@@ -221,7 +221,7 @@ def test_every_dimension_reports_all_metric_flags():
     assert f["region"] == {"impact_ratio": False, "parity": False, "equalised_odds": True}   # East: 0.81, 8.4%, 12.7%
     t = d["options"]["thresholds"]
     assert t["parity"] == 0.10 and t["equalised_odds"] == 0.10 and t["impact_ratio"] == 0.8
-    assert d["payload"]["parity_difference_threshold"] == "10 percentage points"
+    assert d["payload"]["statistical_parity_difference_threshold"] == "10 percentage points"
     assert "flagged above 10 percentage points" in d["method"]
 
 
@@ -232,4 +232,4 @@ def test_parity_gap_alone_gets_a_watch_recommendation():
     r = audit.analyse(p, "gender", thr=0.7)                                          # ratio 0.76 passes at 0.70
     assert r.dpd > 0.10 and r.worst_di >= 0.7
     recs = audit.recommendations([r], 0.7, p)
-    assert any("parity gap" in x.title for x in recs) or any(x.title.startswith("Watch") for x in recs)
+    assert any("statistical parity difference" in x.title for x in recs) or any(x.title.startswith("Watch") for x in recs)

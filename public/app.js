@@ -166,16 +166,16 @@ function questions() {
     worst && d.has_truth ? `Is the gap for ${who(worst.r.dim, worst.g.group, false)} coming from the AI, or is it also in the reference rating?` : "What extra data would make this audit stronger?",
     "What should HR do first, before ratings are final?",
     "Summarise this for HR leadership in three sentences.",
-    "Explain equalised odds using these results.",
+    "Explain equalized odds using these results.",
   ];
 }
 
 /* One-line explanations, shown when pointing at the (i) next to a metric. */
 const HELP = {
-  impact: "How often a group gets a top rating from the AI, compared with the best-treated group. 1.00 = same rate; below 0.80 fails the four-fifths rule.",
-  parity: "The difference, in percentage points, between the groups that get a top rating from the AI most and least often.",
-  odds: "Of the employees the reference rating says are strong performers, how many the AI also recommends for a top rating, compared across groups. A big gap means the AI overlooks strong performers in some groups.",
-  mix: "Compare the mix of rating bands, from Outstanding to Unsatisfactory, for each group in the AI recommendation and in the reference rating.",
+  impact: "Disparate impact ratio: how often a group gets a top rating from the AI, compared with the best-treated group. 1.00 = same rate; below 0.80 fails the four-fifths rule.",
+  parity: "Statistical parity difference: the difference, in percentage points, between the groups that get a top rating from the AI most and least often.",
+  odds: "Equalized odds difference: the larger of the true positive rate gap (equal opportunity) and the false positive rate gap between groups. Of the employees the reference rating says are strong performers, how many the AI also recommends for a top rating, compared across groups. A big gap means the AI overlooks strong performers in some groups.",
+  mix: "Rating distribution: compare the mix of rating bands, from Outstanding to Unsatisfactory, for each group in the AI recommendation and in the reference rating.",
   score: "Each employee gets a score from 0 to 100 on the appraisal scale; 80 or more is a top rating. This compares the AI's recommended score with the reference score.",
 };
 const info = (k) => `<span class="info-i" tabindex="0" role="img" aria-label="${esc(HELP[k])}" data-tip="${esc(HELP[k])}">i</span>`;
@@ -254,7 +254,7 @@ function renderOverviewCards() {
     ["Top rating means", esc(d.settings.top)],
     ["Groups compared", esc(joinAnd(d.dims.map((r) => label(r.dim))))],
     ["Departments", d.settings.dept === "All" ? "All" : esc(d.settings.dept)],
-    ["Fairness thresholds", `Impact ratio ${d.settings.thr.toFixed(2)} (four-fifths rule) · parity gap ${pp(t.parity)} points · equalised odds ${pp(t.equalised_odds)} points`],
+    ["Fairness thresholds", `Disparate impact ratio ${d.settings.thr.toFixed(2)} (four-fifths rule) · statistical parity difference ${pp(t.parity)} points · equalized odds ${pp(t.equalised_odds)} points`],
     ["Small groups", `Fewer than ${o.min_n} people: not judged · fewer than ${o.min_show}: hidden`],
   ];
   $("#ov-config").innerHTML = `<table class="data config"><tbody>${rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join("")}</tbody></table>`;
@@ -299,10 +299,10 @@ function renderScorecard() {
       <td>${d.has_bands ? `<button type="button" class="link-btn" data-mix="${i}">View</button><div class="sc-n">Check by eye</div>` : `<span class="muted">Needs rating bands</span>`}</td></tr>`;
   }).join("");
   $("#scorecard").innerHTML = `<div class="table-wrap"><table class="data scorecard"><thead><tr><th>Dimension</th>
-      <th>Fairness ratio ${info("impact")}<span class="th-sub">impact ratio · flag below ${t.impact_ratio.toFixed(2)}</span></th>
-      <th>Top-rating gap ${info("parity")}<span class="th-sub">parity difference · flag above ${pp(t.parity)} pts</span></th>
-      <th>Misses strong performers ${info("odds")}<span class="th-sub">equalised odds · flag above ${pp(t.equalised_odds)} pts</span></th>
-      <th>Rating mix ${info("mix")}<span class="th-sub">distribution check</span></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      <th>Disparate impact ratio ${info("impact")}<span class="th-sub">four-fifths rule · flag below ${t.impact_ratio.toFixed(2)}</span></th>
+      <th>Statistical parity difference ${info("parity")}<span class="th-sub">gap in top-rating rates · flag above ${pp(t.parity)} pts</span></th>
+      <th>Equalized odds difference ${info("odds")}<span class="th-sub">missed strong performers · flag above ${pp(t.equalised_odds)} pts</span></th>
+      <th>Rating distribution ${info("mix")}<span class="th-sub">visual check</span></th></tr></thead><tbody>${rows}</tbody></table></div>`;
   const open = (i, mix) => { state.activeDim = i; renderTabs(); renderGroups(); go("groups");
     if (mix) { $("details.more").open = true; setTimeout(() => $("#p-mix").scrollIntoView({ behavior: "smooth", block: "start" }), 60); }
     else setTimeout(() => $("#dim-tabs").scrollIntoView({ behavior: "smooth", block: "start" }), 60); };
@@ -331,14 +331,14 @@ function renderGroups() {
   const irNote = r.status === "bad" ? `below ${t.impact_ratio.toFixed(2)}` : r.status === "warn" ? `monitor, below ${t.monitor.toFixed(2)}` : "within threshold";
   const ptsV = (x) => (x == null ? "—" : (x * 100).toFixed(1) + " pts");
   const tiles = [
-    { l: "Demographic parity difference", v: ptsV(r.dpd), cls: r.flags.parity ? "bad" : "ok",
+    { l: "Statistical parity difference", v: ptsV(r.dpd), cls: r.flags.parity ? "bad" : "ok",
       n: `<span class="dot ${r.flags.parity ? "bad" : "ok"}"></span> Gap in top-rating rates. Threshold ${pp(t.parity)} points` },
     { l: "Disparate impact ratio", v: r2(r.worst_di), cls: r.status === "bad" ? "bad" : r.status === "warn" ? "warn" : "ok",
       n: `<span class="dot ${r.status}"></span> ${esc(r.worst_group)}: ${irNote}. Four-fifths threshold ${t.impact_ratio.toFixed(2)}` },
-    { l: "Equalised odds difference", v: d.has_truth ? ptsV(r.eod) : "—", cls: !d.has_truth ? "" : r.flags.equalised_odds ? "bad" : "ok",
+    { l: "Equalized odds difference", v: d.has_truth ? ptsV(r.eod) : "—", cls: !d.has_truth ? "" : r.flags.equalised_odds ? "bad" : "ok",
       n: !d.has_truth ? "Needs a reference rating"
-        : `<span class="dot ${r.flags.equalised_odds ? "bad" : "ok"}"></span> Strong performers missed or others favoured. Threshold ${pp(t.equalised_odds)} points` },
-    { l: "AI − reference score (lowest)", v: lo ? pts(lo.score_gap) : "—", n: lo ? `${esc(lo.group)}, average on the 0–100 score` : "Needs both scores" },
+        : `<span class="dot ${r.flags.equalised_odds ? "bad" : "ok"}"></span> Largest gap in true or false positive rate. Threshold ${pp(t.equalised_odds)} points` },
+    { l: "Mean score difference (lowest)", v: lo ? pts(lo.score_gap) : "—", n: lo ? `${esc(lo.group)}: AI minus reference, 0–100 score` : "Needs both scores" },
   ];
   $("#dim-metrics").innerHTML = tiles.map((t) => `<div class="kpi"><div class="k-label">${t.l}</div><div class="k-value${t.cls ? " " + t.cls : ""}">${t.v}</div><div class="k-note">${t.n}</div></div>`).join("");
   $("#p-scores").innerHTML = `<div class="chart">${chartScores(r, 1000)}</div>`;
@@ -372,7 +372,7 @@ function tipGroup(r, g) {
   const d = state.data;
   let t = `<b>${esc(g.group)}</b>, ${g.n} people<br>AI recommends a top rating for ${pct(g.selection_rate, 1)}`;
   if (d.has_truth) t += `<br>Reference rating: top for ${pct(g.mgmt_rate, 1)}`;
-  t += `<br>Impact ratio ${r2(g.impact_ratio)} vs ${esc(r.reference)}`;
+  t += `<br>Disparate impact ratio ${r2(g.impact_ratio)} vs ${esc(r.reference)}`;
   if (g.p_value != null) t += `<br>${esc(evidenceText(g))}`;
   if (d.has_scores) t += `<br>AI score vs reference ${pts(g.score_gap)}`;
   return t;
@@ -425,7 +425,7 @@ function chartScores(r, W) {
 
 function chartOdds(r, W) {
   const d = state.data, g = visible(r), LAB = 118, PADR = 50;
-  if (!d.has_truth) return `<h3>Misses strong performers</h3><div class="note-box">Add a reference rating to the file (an independent assessment, or a manager's rating made without seeing the AI recommendation) to compute equalised odds.</div>`;
+  if (!d.has_truth) return `<h3>Equalized odds and equal opportunity</h3><div class="note-box">Add a reference rating to the file (an independent assessment, or a manager's rating made without seeing the AI recommendation) to compute equalized odds.</div>`;
   const bh = 11, gap = 2, rowH = 2 * bh + gap + 20, top = 12, H = top + g.length * rowH + 22, pw = W - LAB - PADR, sx = (v) => LAB + (v || 0) * pw;
   let s = ticks(1).map((t) => `<line class="grid" x1="${sx(t)}" x2="${sx(t)}" y1="${top - 6}" y2="${H - 20}"/><text x="${sx(t)}" y="${H - 6}" text-anchor="middle">${Math.round(t * 100)}%</text>`).join("");
   g.forEach((x, i) => {
@@ -437,8 +437,8 @@ function chartOdds(r, W) {
     s += `<path d="${barPath(LAB, y1, sx(x.fpr) - LAB, bh)}" style="fill:var(--fpr)" data-tip="${tip}"/><text x="${sx(x.fpr) + 5}" y="${y1 + bh / 2}" dominant-baseline="middle">${pct(x.fpr)}</text>`;
   });
   s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 6}" y2="${H - 20}"/>`;
-  return `<h3>Misses strong performers (equalised odds)</h3><p class="sub">Similar bars in every group mean the AI treats strong performers alike. ${refCaveat()}</p>
-    ${key([["--tpr", "Top performers the AI also recommended"], ["--fpr", "Others the AI recommended"]])}
+  return `<h3>Equalized odds and equal opportunity</h3><p class="sub">True positive rate (strong performers the AI also recommended) and false positive rate by group. Equal opportunity compares the true positive rates; equalized odds takes the larger of the two gaps. ${refCaveat()}</p>
+    ${key([["--tpr", "True positive rate"], ["--fpr", "False positive rate"]])}
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="True and false positive rates by group">${s}</svg>`;
 }
 
@@ -463,7 +463,7 @@ function chartGap(r, W) {
 
 function chartMix(r, W) {
   const d = state.data, g = visible(r), LAB = 118;
-  if (!d.has_bands) return `<h3>Rating mix</h3><div class="note-box">Needs AI recommendation and reference rating bands to compare.</div>`;
+  if (!d.has_bands) return `<h3>Rating distribution</h3><div class="note-box">Needs AI recommendation and reference rating bands to compare.</div>`;
   const bands = d.options.bands, bh = 11, gap = 3, rowH = 2 * bh + gap + 20, top = 4, H = top + g.length * rowH + 4, pw = W - LAB - 70;
   let s = "";
   g.forEach((x, i) => {
@@ -480,7 +480,7 @@ function chartMix(r, W) {
       });
     });
   });
-  return `<h3>Rating mix: reference rating vs AI recommendation</h3><p class="sub">Share of each group in each rating band.</p>
+  return `<h3>Rating distribution: reference rating vs AI recommendation</h3><p class="sub">Share of each group in each rating band.</p>
     ${key(bands.map((b) => [BAND_VARS[b], BAND_SHORT[b]]))}
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Rating band mix by group">${s}</svg>`;
 }
@@ -493,7 +493,7 @@ function tableDim(r) {
   if (d.has_scores) cols.push(["AI avg.", (x) => avg(x.ai_avg), "num"], ["Reference avg.", (x) => avg(x.mgmt_avg), "num"]);
   cols.push(["AI top-rating %", (x) => pct(x.selection_rate, 1), "num"]);
   if (d.has_truth) cols.push(["Reference top-rating %", (x) => pct(x.mgmt_rate, 1), "num"]);
-  cols.push(["Impact ratio", (x) => r2(x.impact_ratio), "num"]);
+  cols.push(["Disparate impact ratio", (x) => r2(x.impact_ratio), "num"]);
   cols.push(["Likely real?", (x) => x.suppressed ? "Hidden" : (x.status === "bad" || x.status === "warn") ? esc(evidenceText(x)) : "", ""]);
   const SHORT = { bad: "Flagged", warn: "Watch", ok: "OK", small: "Too few to judge" };
   cols.push(["Status", (x) => `<span class="st"><span class="dot ${x.status}"></span>${x.suppressed ? "Hidden" : SHORT[x.status] || STATUS[x.status]}</span>`, ""]);

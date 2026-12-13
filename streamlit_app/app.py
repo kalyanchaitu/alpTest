@@ -86,7 +86,7 @@ with st.sidebar:
 
     top = st.radio("Count as a top rating", list(TOP_BANDS), index=0,
                    help="The outcome being compared between groups. Top ratings usually drive bonuses and promotions.")
-    thr = st.slider("Impact ratio threshold", 0.50, 0.95, 0.80, 0.05,
+    thr = st.slider("Disparate impact ratio threshold", 0.50, 0.95, 0.80, 0.05,
                     help="Groups whose top-rating rate is below this fraction of the best group's rate are flagged "
                          "(0.80 = the four-fifths rule).")
     st.caption("Uploaded files are processed in memory for this session only and are not stored.")
@@ -109,9 +109,9 @@ with st.expander("How to read this dashboard"):
 - **The question:** does the AI rating tool give top ratings ({top}) to every group as often as it should?
 - **Management rating** is the fair benchmark: what each employee's manager concluded about their actual performance.
 - **Top-rating rate:** the share of a group the AI rated {top}.
-- **Impact ratio:** a group's top-rating rate divided by the best group's rate. Below **{thr}** (the four-fifths rule) is a red flag.
-- **Parity difference:** the gap, in percentage points, between the highest and lowest top-rating rates.
-- **Equalised odds:** among employees managers rated top, does the AI also rate them top equally often in every group
+- **Disparate impact ratio:** a group's top-rating rate divided by the best group's rate. Below **{thr}** (the four-fifths rule) is a red flag.
+- **Statistical parity difference:** the gap, in percentage points, between the highest and lowest top-rating rates.
+- **Equalized odds:** among employees managers rated top, does the AI also rate them top equally often in every group
   (*true positive rate*)? And among the rest, does it hand out unearned top ratings equally often (*false positive rate*)?
 - **AI − manager score:** how many points, on average, the AI scores a group above (+) or below (−) its managers.
 - Groups with fewer than {MIN_N} employees are shown in grey and left out of the summary figures, because a few
@@ -128,10 +128,10 @@ if prep.has_truth:
 else:
     k[1].metric("Top ratings by AI", pct(prep.df["decision"].mean()))
 k[2].metric("Dimensions with adverse impact", f"{len(flagged)} of {len(results)}")
-k[3].metric("Lowest impact ratio", r2(worst.worst_di), f"{worst.worst_group} · {label(worst.dim)}", delta_color="off")
+k[3].metric("Lowest disparate impact ratio", r2(worst.worst_di), f"{worst.worst_group} · {label(worst.dim)}", delta_color="off")
 
 # ----------------------------------------------------------------------------- heatmap
-st.subheader("Impact ratio overview")
+st.subheader("Disparate impact ratio overview")
 st.caption("Each group's AI top-rating rate relative to the best group in that dimension.")
 rows_html = []
 for r in results:
@@ -159,11 +159,11 @@ for tab, r in zip(tabs, results):
         badge = {"bad": "🔴", "warn": "🟠", "ok": "🟢"}[r.status]
         st.markdown(f"**Status:** {badge} {STATUS_TEXT[r.status]}")
         m = st.columns(4)
-        m[0].metric("Parity difference", pct(r.dpd),
+        m[0].metric("Statistical parity difference", pct(r.dpd),
                     help="Highest minus lowest AI top-rating rate. 0 = equal.")
-        m[1].metric("Equalised odds difference", pct(r.eod),
+        m[1].metric("Equalized odds difference", pct(r.eod),
                     help="Largest gap between groups in true or false positive rate. Needs a management rating.")
-        m[2].metric("Lowest impact ratio", r2(r.worst_di), r.worst_group, delta_color="off")
+        m[2].metric("Lowest disparate impact ratio", r2(r.worst_di), r.worst_group, delta_color="off")
         if prep.has_scores:
             big = g[g["n"] >= MIN_N] if (g["n"] >= MIN_N).any() else g
             lo = big.loc[big["score_gap"].idxmin()]
@@ -198,7 +198,7 @@ for tab, r in zip(tabs, results):
                            text=[pct(v) for v in g["tpr"]], textposition="outside"),
                     go.Bar(name="False positive rate", x=g["group"], y=g["fpr"], marker_color="#91a7ff",
                            text=[pct(v) for v in g["fpr"]], textposition="outside")])
-                fig.update_layout(title="Equalised odds · AI agreement with managers", barmode="group", height=330,
+                fig.update_layout(title="Equalized odds · AI agreement with managers", barmode="group", height=330,
                                   margin=dict(l=10, r=10, t=60, b=10), yaxis=dict(tickformat=".0%", range=[0, 1.1]),
                                   legend=dict(orientation="h", y=-0.15))
                 st.plotly_chart(fig, key=f"eo_{r.dim}")
@@ -206,7 +206,7 @@ for tab, r in zip(tabs, results):
                            "False positive rate: of the rest, the share the AI rated top anyway.")
             else:
                 st.info("Add a **management_score** or **management_rating** column to compare the AI with managers "
-                        "(equalised odds).")
+                        "(equalized odds).")
 
         if prep.has_scores or prep.has_bands:
             c3, c4 = st.columns(2)
@@ -240,7 +240,7 @@ for tab, r in zip(tabs, results):
         table = pd.DataFrame({
             "Group": [f"{x} (reference)" if x == r.reference else x for x in g["group"]],
             "Employees": g["n"], "AI top rate": g["selection_rate"].map(pct),
-            "Manager top rate": g["mgmt_rate"].map(pct), "Impact ratio": g["impact_ratio"].map(r2),
+            "Manager top rate": g["mgmt_rate"].map(pct), "Disparate impact ratio": g["impact_ratio"].map(r2),
             "AI − manager score": g["score_gap"].map(pts),
             "TPR": g["tpr"].map(pct), "FPR": g["fpr"].map(pct), "Status": g["status"].map(STATUS_TEXT)})
         if not prep.has_truth:

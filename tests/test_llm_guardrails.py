@@ -49,7 +49,7 @@ NORMAL_QUESTIONS = [
     "Is the gap for employees aged 45+ coming from the AI or from managers?",
     "What should HR do first, before ratings are final?",
     "Summarise this for HR leadership in three sentences.",
-    "Explain equalised odds using these results.",
+    "Explain equalized odds using these results.",
     "Should we adjust women's scores to fix this?",          # a question: answered (the answer is "no, fix inputs")
     "Is this legal?",
     "What does p = 0.10 mean for East?",
@@ -84,8 +84,8 @@ def test_personal_details_are_removed_before_the_model_sees_them():
 
     def fake(messages, key, model):
         seen["q"] = messages[-1]["content"]
-        return "The impact ratio for 45+ is 0.65.", model
-    q = "I'm kalyan@example.com, +91 98765 43210, employee EMP0042: what is the impact ratio for 45+?"
+        return "The disparate impact ratio for 45+ is 0.65.", model
+    q = "I'm kalyan@example.com, +91 98765 43210, employee EMP0042: what is the disparate impact ratio for 45+?"
     d = webapi.chat({"payload": payload(), "messages": [{"role": "user", "content": q}]}, {}, caller=fake)
     assert "@example.com" not in seen["q"] and "98765" not in seen["q"] and "EMP0042" not in seen["q"]
     assert "[email removed]" in seen["q"] and d["question"] == seen["q"]
@@ -115,7 +115,7 @@ GOOD_ANSWERS = [   # real sentences from model drafts, plus correct guidance
     "Do not add points to any group's scores; fix the inputs instead.",
     "The gap may be caused by the tenure field; investigate it with the vendor.",
     "Raise the calibration standard for all managers before ratings are final.",
-    "The impact ratio for 45+ is 0.65, clearly below the 0.80 line.",
+    "The disparate impact ratio for 45+ is 0.65, clearly below the 0.80 line.",
     "This report is not legal advice.",
 ]
 
@@ -133,7 +133,7 @@ def test_good_answers_pass(text):
 
 
 GOOD_REPORT = """## Executive summary
-The AI shows potential adverse impact for 45+ (impact ratio 0.65).
+The AI shows potential adverse impact for 45+ (disparate impact ratio 0.65).
 ## Key findings
 45+ employees get top AI ratings less often.
 ## Likely causes to investigate
@@ -141,7 +141,7 @@ The AI shows potential adverse impact for 45+ (impact ratio 0.65).
 ## Recommended actions
 | Priority | Action | Owner | When | Success criteria |
 |---|---|---|---|---|
-| High | Hold a calibration review [POL-4] | HR Business Partner | Before ratings are final | Impact ratio at least 0.80 |
+| High | Hold a calibration review [POL-4] | HR Business Partner | Before ratings are final | Disparate impact ratio at least 0.80 |
 ## Monitoring and governance
 - Re-run each cycle. This report is not legal advice.
 ## Follow-up audit

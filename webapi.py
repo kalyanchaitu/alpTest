@@ -199,7 +199,10 @@ def run_audit(body: dict) -> dict:
                    dataset=source)
     metrics_csv = mt[["dimension", "group", "n", "selected", "selection_rate", "mgmt_rate", "impact_ratio", "p_value",
                       "evidence", "ai_avg", "mgmt_avg", "score_gap", "tpr", "fpr", "status", "threshold", "top_rating",
-                      "filter", "dataset"]].to_csv(index=False)
+                      "filter", "dataset"]].rename(columns={
+        "selection_rate": "ai_top_rate", "mgmt_rate": "reference_top_rate", "impact_ratio": "disparate_impact_ratio",
+        "ai_avg": "ai_mean_score", "mgmt_avg": "reference_mean_score", "score_gap": "mean_score_difference",
+        "tpr": "true_positive_rate", "fpr": "false_positive_rate"}).to_csv(index=False)
 
     return clean({
         "source": source,

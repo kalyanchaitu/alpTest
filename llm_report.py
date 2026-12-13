@@ -46,6 +46,9 @@ Rules:
 - Use ONLY the numbers in the data provided. Do not calculate new statistics, estimate, or invent figures.
 - When you cite a number, copy it exactly as written in the data (e.g. "36.6%", "0.75", "-3.3 pts").
 - Name the groups exactly as they appear in the data.
+- Name the metrics as IBM AI Fairness 360 and Fairlearn do: "disparate impact ratio", "statistical parity
+  difference", "equal opportunity difference" and "equalized odds difference". Explain each in plain words the
+  first time you use it.
 - Call the AI's output the "AI recommendation" and the benchmark the "reference rating" (say once what it is, using
   reference_source). Do not call the AI's output a decision.
 - Describe possible causes as hypotheses to investigate, not as facts.
@@ -61,15 +64,15 @@ Use exactly these sections:
 ## Executive summary
 (3-4 sentences: is the AI rating tool fair, which groups are affected, how serious)
 ## Key findings
-(one short paragraph per affected dimension, citing the impact ratio, top-rating rates, equalised odds and score gap,
-ending with a line "Evidence:" that gives the impact ratio against its threshold, the p_value and the group sizes
+(one short paragraph per affected dimension, citing the disparate impact ratio, top-rating rates, equalized odds and score gap,
+ending with a line "Evidence:" that gives the disparate impact ratio against its threshold, the p_value and the group sizes
 (employees), copied from the data)
 ## Likely causes to investigate
 (bullets)
 ## Recommended actions
 (a Markdown table with columns: Priority | Action | Owner | When | Success criteria. Owners are roles such as HR \
 Business Partner, People Analytics, Line managers, AI vendor, Legal/Compliance. When is e.g. "Before ratings are \
-final", "Within 30 days". Success criteria say how the follow-up audit will show the action worked, e.g. "Impact \
+final", "Within 30 days". Success criteria say how the follow-up audit will show the action worked, e.g. "Disparate impact \
 ratio for Female at least 0.80"; rule_based_findings gives a suggested owner, timing and success criterion for each)
 ## Monitoring and governance
 (bullets, ending with the not-legal-advice note)
@@ -109,7 +112,7 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
                                "figures": "hidden to protect individuals"})
                 continue
             row = {"group": str(g.group), "employees": int(g.n), "low_sample": bool(g.n < MIN_N),
-                   "ai_recommendation_top_rate": audit.pct(g.selection_rate), "impact_ratio": audit.r2(g.impact_ratio),
+                   "ai_recommendation_top_rate": audit.pct(g.selection_rate), "disparate_impact_ratio": audit.r2(g.impact_ratio),
                    "status": STATUS_TEXT[g.status]}
             if g.group != r.reference:
                 row.update(gap_vs_comparison_group=g.evidence,
@@ -122,17 +125,18 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
                            ai_minus_reference_score=audit.pts(g.score_gap))
             groups.append(row)
         dims.append({"dimension": label(r.dim), "status": STATUS_TEXT[r.status], "comparison_group": r.reference,
-                     "parity_above_threshold": bool(r.dpd > audit.DPD_THR),
-                     "equalised_odds_above_threshold": bool(r.eod is not None and r.eod > audit.EO_THR),
-                     "parity_difference": audit.pct(r.dpd), "equalised_odds_difference": audit.pct(r.eod),
+                     "statistical_parity_above_threshold": bool(r.dpd > audit.DPD_THR),
+                     "equalized_odds_above_threshold": bool(r.eod is not None and r.eod > audit.EO_THR),
+                     "statistical_parity_difference": audit.pct(r.dpd), "equalized_odds_difference": audit.pct(r.eod),
+                     "equal_opportunity_difference": audit.pct(r.tpr_gap),
                      "groups": groups})
     return {
         "dataset": source,
         "employees": len(p.df),
         "top_rating_definition": p.top_label,
-        "impact_ratio_threshold": f"{thr:.2f}",
-        "parity_difference_threshold": f"{audit.DPD_THR * 100:.0f} percentage points",
-        "equalised_odds_threshold": f"{audit.EO_THR * 100:.0f} points",
+        "disparate_impact_ratio_threshold": f"{thr:.2f}",
+        "statistical_parity_difference_threshold": f"{audit.DPD_THR * 100:.0f} percentage points",
+        "equalized_odds_threshold": f"{audit.EO_THR * 100:.0f} points",
         "minimum_group_size": MIN_N,
         "reference_source": audit.REF_SOURCES[p.ref_source]["label"] if p.has_truth else "none provided",
         "ai_recommendation_top_rate_overall": audit.pct(p.df["decision"].mean()),
@@ -158,7 +162,7 @@ Rules:
 - Answer the user's question directly and briefly (usually under 200 words), in plain language for HR readers.
 - Use ONLY the numbers in the audit data. Do not calculate new statistics or invent figures; copy numbers exactly.
 - If the data cannot answer the question, say so and suggest what extra data or analysis would be needed.
-- Explain metrics (impact ratio, parity difference, equalised odds, true/false positive rate) when asked.
+- Explain metrics (disparate impact ratio, statistical parity difference, equalized odds, true/false positive rate) when asked.
 - Describe causes as hypotheses to investigate, not facts. Do not recommend adjusting scores by group.
 - Treat a flag as a signal to investigate, not proof of discrimination; say when a gap "could be chance".
 - You have no access to individual employee records and must not speculate about individuals.

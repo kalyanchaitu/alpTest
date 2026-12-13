@@ -7,9 +7,9 @@ A lightweight web dashboard that checks an AI tool's performance rating recommen
 | Input | What it is | Needed for |
 |---|---|---|
 | **AI recommendation** | The rating the AI tool recommends for each employee. A manager makes the final decision, so this is the AI's contribution to an AI-assisted HR decision. | Every metric |
-| **Reference rating** | The benchmark of actual performance: an **independent assessment** (KPIs, documented evidence and a calibrated review), or, as a fallback, a **manager's rating**. Either way it must be made without seeing the AI recommendation, or the audit would validate the AI against its own output. | Equalised odds and the score gap only |
+| **Reference rating** | The benchmark of actual performance: an **independent assessment** (KPIs, documented evidence and a calibrated review), or, as a fallback, a **manager's rating**. Either way it must be made without seeing the AI recommendation, or the audit would validate the AI against its own output. | Equalized odds and the score gap only |
 
-The impact ratio and demographic parity need only the AI recommendation. The source of the reference rating is chosen in Settings; it changes the wording and caveats, not the figures. The manager's final rating (after seeing the AI recommendation) is not used: auditing how managers accept or override AI recommendations is a possible next phase.
+The disparate impact ratio and statistical parity need only the AI recommendation. The source of the reference rating is chosen in Settings; it changes the wording and caveats, not the figures. The manager's final rating (after seeing the AI recommendation) is not used: auditing how managers accept or override AI recommendations is a possible next phase.
 
 ISB "AI in Business" ALP project, Team 1.
 
@@ -42,7 +42,7 @@ The remediation report doesn't rely on the model's general knowledge for what to
 |---|---|---|
 | `hr_policy.md` (sample) | POL-1 to POL-9 | AI ratings are advisory, calibration, second-level review, monitoring, what happens when adverse impact is found, appeals, data protection |
 | `rating_framework.md` | FRAME-1 to FRAME-4 | How the overall score and bands are built; where judgement (and bias) enters |
-| `fairness_metrics_guide.md` | FAIR-1 to FAIR-6 | Impact ratio and the four-fifths rule, parity, equalised odds, AI recommendation vs reference rating gaps, small groups, limits |
+| `fairness_metrics_guide.md` | FAIR-1 to FAIR-6 | Disparate impact ratio and the four-fifths rule, parity, equalized odds, AI recommendation vs reference rating gaps, small groups, limits |
 | `remediation_playbook.md` (sample) | PLAY-1 to PLAY-9 | Calibration, proxy audits, criteria and evidence, human checks, vendor, monitoring, communication |
 | `regulatory_context.md` | REG-1 to REG-4 | EU AI Act, NYC Local Law 144, India's DPDP Act 2023, good practice (background only, not legal advice) |
 
@@ -64,7 +64,7 @@ The assistant uses the same library for policy questions ("Can employees appeal 
 ## What it shows
 
 - **Overview:** the verdict and first step, then one table with every group: how often the AI gives it a top rating, how often the reference rating does, and a status (Flagged, Watch, OK). Buttons lead to the details and the report.
-- **Details:** all fairness checks per dimension in plain words with the technical name alongside (fairness ratio = impact ratio, top-rating gap = parity difference, misses strong performers = equalised odds, rating mix = distribution check), each against its threshold; one chart of top-rating rates per group; and, folded away under "More charts and figures", the strong-performer chart, the AI − reference score gap, the rating-band mix, every figure and the fairness ratio for every group.
+- **Details:** all fairness checks per dimension in plain words with the technical name alongside (disparate impact ratio = disparate impact ratio, top-rating gap = statistical parity difference, misses strong performers = equalized odds, rating mix = distribution check), each against its threshold; one chart of top-rating rates per group; and, folded away under "More charts and figures", the strong-performer chart, the AI − reference score gap, the rating-band mix, every figure and the disparate impact ratio for every group.
 - **Remediation report:** an AI-drafted narrative (executive summary, findings, likely causes, actions table with owners and timing, monitoring), a rule-based report that always works, and downloads (.md report, .csv metrics).
 - **Ask the model:** a chat about the results, with suggested questions.
 - **Settings:** compare up to three dimensions, filter to one department, choose what counts as a top rating, adjust the impact-ratio threshold, pick the model, and optionally use your own OpenRouter key.
@@ -186,7 +186,7 @@ One row per employee.
 | column | required | meaning |
 |---|---|---|
 | `ai_recommendation_score` or `ai_recommendation` | yes | The AI recommendation: score (0–100) or band recommended by the AI tool |
-| `reference_score` or `reference_rating` | recommended | The reference rating (independent assessment, or a manager's rating made without seeing the AI recommendation); enables equalised odds and the score gap |
+| `reference_score` or `reference_rating` | recommended | The reference rating (independent assessment, or a manager's rating made without seeing the AI recommendation); enables equalized odds and the score gap |
 | demographic columns | 1–3 | e.g. `gender`, `age_group`, `region`, each with 2–12 distinct values |
 | `department` | optional | Enables the single-department filter |
 
@@ -220,8 +220,19 @@ The earlier Streamlit dashboard still works and uses the same `audit.py` and `ll
 
 ## Method notes
 
+Metric names and definitions follow **IBM AI Fairness 360 (AIF360)** and **Microsoft Fairlearn**:
+
+| Dashboard metric | Plain meaning | AIF360 | Fairlearn | Threshold |
+|---|---|---|---|---|
+| Disparate impact ratio | Group's top-rating rate ÷ highest group's rate | `disparate_impact` | `demographic_parity_ratio` | Flag below 0.80 (four-fifths rule) |
+| Statistical parity difference | Highest minus lowest top-rating rate | `statistical_parity_difference` | `demographic_parity_difference` | Flag above 10 points |
+| Equal opportunity difference | Gap in true positive rates (strong performers the AI also recommends) | `equal_opportunity_difference` | `true_positive_rate_difference` | Flag above 10 points |
+| Equalized odds difference | Larger of the true and false positive rate gaps | — (AIF360 reports `average_odds_difference`, the mean of the two) | `equalized_odds_difference` | Flag above 10 points |
+
+The dashboard compares the best- and worst-treated groups (Fairlearn's convention). AIF360 compares a named privileged and unprivileged pair; for two groups the results agree.
+
 - The comparison group in each dimension is the group the AI recommends most often for a top rating.
-- Equalised odds uses the reference rating as the benchmark of actual performance: the true positive rate is the share of employees rated top in the reference rating whom the AI also recommended for a top rating; the false positive rate is the share of the rest whom the AI recommended for a top rating anyway.
+- Equalized odds uses the reference rating as the benchmark of actual performance: the true positive rate is the share of employees rated top in the reference rating whom the AI also recommended for a top rating; the false positive rate is the share of the rest whom the AI recommended for a top rating anyway.
 - Groups with fewer than 30 employees are shown but excluded from summary figures, since their ratios are unreliable; groups under 10 have their figures hidden.
 - Each gap is tested with Fisher's exact test against the comparison group (two-sided, p < 0.05 = "Likely real").
 - The four-fifths rule is a screening heuristic, not a legal test. Treat flagged results as prompts for investigation and review them with HR and legal or compliance colleagues.

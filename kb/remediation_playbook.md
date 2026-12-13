@@ -26,7 +26,7 @@ Do not add points or adjust quotas for a demographic group to close a gap. It tr
 Share the group-level findings with the AI vendor or internal model team and ask for a written explanation and a remediation plan with dates. Ask for the tool to be retested on the next cycle's data before it is relied on again.
 
 ## [PLAY-8] Monitor and report every cycle
-Re-run the audit every rating cycle and after any change to the tool. Track the impact ratio, true positive rate gap and AI recommendation versus reference score gap for each group over time, and report them to HR leadership. Keep each audit report and the actions taken.
+Re-run the audit every rating cycle and after any change to the tool. Track the disparate impact ratio, true positive rate gap and AI recommendation versus reference score gap for each group over time, and report them to HR leadership. Keep each audit report and the actions taken.
 
 ## [PLAY-9] Communicate openly
 Tell managers what the audit found and what changes in the rating process. Tell employees that AI recommendations are reviewed by people, that a fairness audit is carried out, and how to ask for a review of their rating.
