@@ -45,13 +45,14 @@ LLM_TIMEOUT_S = 105  # Vercel stops the function at 120 s (vercel.json); leave r
 
 # Shown if OpenRouter's model list can't be fetched. Checked against OpenRouter's list on 7 Dec 2026.
 FALLBACK_MODELS = [
-    {"id": "google/gemma-4-31b-it:free", "name": "Google: Gemma 4 31B (free)", "context": 262144},
-    {"id": "nvidia/nemotron-3-ultra-550b-a55b:free", "name": "NVIDIA: Nemotron 3 Ultra (free)", "context": 1000000},
     {"id": "nvidia/nemotron-3.5-lightning:free", "name": "NVIDIA: Nemotron 3.5 Lightning (free)", "context": 1000000},
     {"id": "google/gemma-4-26b-a4b-it:free", "name": "Google: Gemma 4 26B A4B (free)", "context": 262144},
+    {"id": "nvidia/nemotron-3.5-super-vl:free", "name": "NVIDIA: Nemotron 3.5 Super VL (free)", "context": 1000000},
+    {"id": "google/gemma-4-31b-it:free", "name": "Google: Gemma 4 31B (free)", "context": 262144},
 ]
 AUTO_MODEL = {"id": "openrouter/free", "name": "Auto: any free model (varies each time)", "context": 200000}
-PREFERRED_DEFAULTS = ["google/gemma-4-31b-it:free", "nvidia/nemotron-3-ultra-550b-a55b:free"]
+# Chosen by the model comparison of 13 Dec 2026 (README, "Which model and why").
+PREFERRED_DEFAULTS = ["nvidia/nemotron-3.5-lightning:free", "google/gemma-4-26b-a4b-it:free"]
 _models_cache: dict = {"at": 0.0, "models": None}
 
 
@@ -244,7 +245,8 @@ def _model(body: dict) -> str:
     return model
 
 
-FALLBACK_CHAIN = ["nvidia/nemotron-3.5-lightning:free", "google/gemma-4-31b-it:free", "openrouter/free"]
+FALLBACK_CHAIN = ["nvidia/nemotron-3.5-lightning:free", "google/gemma-4-26b-a4b-it:free",
+                  "nvidia/nemotron-3.5-super-vl:free"]
 
 
 def _call(messages, key, model):

@@ -12,7 +12,7 @@ Design
 Configuration (Streamlit secrets or environment variables)
 ----------------------------------------------------------
 OPENROUTER_API_KEY   required to enable the AI draft
-OPENROUTER_MODEL     optional; default "google/gemma-4-31b-it:free" (a named free model, so the output is
+OPENROUTER_MODEL     optional; default "nvidia/nemotron-3.5-lightning:free" (a named free model, so the output is
                      consistent and we can say which model wrote it). "openrouter/free" lets OpenRouter
                      pick any free model each time.
 """
@@ -31,7 +31,7 @@ import audit
 from audit import MIN_N, STATUS_TEXT, label
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
-DEFAULT_MODEL = "google/gemma-4-31b-it:free"
+DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning:free"
 TIMEOUT_S = 90
 
 SYSTEM_PROMPT = """You are an HR analytics and AI-fairness specialist writing an audit report for HR leadership \

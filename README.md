@@ -62,14 +62,41 @@ The assistant uses the same library for policy questions ("Can employees appeal 
 
 ## Which model and why
 
-The dashboard calls models through [OpenRouter](https://openrouter.ai), which gives one API for many providers and offers free models. The default is **Google Gemma 4 31B (`google/gemma-4-31b-it:free`)**:
+The dashboard calls models through [OpenRouter](https://openrouter.ai), which gives one API for many providers and offers free models. The default is **NVIDIA Nemotron 3.5 Lightning (`nvidia/nemotron-3.5-lightning:free`)**. We chose it in two steps: public benchmarks to shortlist, then a test on our own task to decide.
 
-- **A named model, not the free router.** `openrouter/free` picks a different model for each request, so the wording changes and we can't say which model wrote a report. A fixed model makes reports consistent, and the model's name is printed on every draft.
-- **Suited to a fixed structure.** The report prompt asks for five set sections, a table and exact numbers copied from the data. Gemma 4 31B is a recent instruction-tuned model from Google built for this kind of task. Before Review 2, the team should confirm the choice by drafting the same report with two or three models and comparing how many numbers the number check flags.
-- **Free, with a long context.** It costs nothing on OpenRouter's free tier and its 262K-token context is far more than our payload needs (about 5K tokens).
-- **Reliable.** NVIDIA's Nemotron 3 Ultra is also offered, but it had the most rate-limit errors and the lowest availability of the free models when we checked on 7 December 2026.
+### Step 1: shortlist with public benchmarks
 
-Users can switch to any other free model in the dropdown, which is fetched live from OpenRouter because free models come and go. Free models allow about 50 requests a day per account (1,000 a day after buying 10 credits).
+A report writer has to follow a fixed format, stay faithful to the figures and sources it is given, and answer within the 2-minute hosting limit. So we looked at benchmarks for those abilities, not for maths or coding:
+
+| Model (free on OpenRouter) | Instruction following (IFBench) | Hallucination rate when summarising (Vectara) | Notes |
+|---|---|---|---|
+| Google Gemma 4 31B | 76% (Artificial Analysis) | 7.4% | Strongest on paper; slow (about 65 tokens/s) |
+| Google Gemma 4 26B A4B | not published | 5.2% | Lowest hallucination rate of the four |
+| NVIDIA Nemotron 3.5 Lightning | 71.9% (NVIDIA, self-reported) | not listed | Built for fast, high-volume work (3B active parameters) |
+| NVIDIA Nemotron 3.5 Super VL | not published | not listed | Larger (12B active); also reads images |
+
+Sources: Artificial Analysis Gemma 4 article (Apr 2026); NVIDIA Nemotron 3.5 Lightning model card; Vectara hallucination leaderboard (30 Nov 2026).
+
+Public benchmarks have limits: the numbers come from different sources and settings, some are reported by the model's own maker, and none measures our task, so we used them only to shortlist.
+
+### Step 2: test on our own task (13 Dec 2026)
+
+We drafted the same remediation report (the synthetic dataset's audit with the same 10 library passages) twice with each model on the live site, with fallback turned off so each draft came from the model we asked for. Each draft was scored automatically on what matters for an audit report:
+
+| Model | Drafts written (of 2) | Time per draft | Numbers not in the data | Valid citations | Invented citations | All 5 sections and actions table |
+|---|---|---|---|---|---|---|
+| **Nemotron 3.5 Lightning** | **2, first try** | **48–73 s** | 0 | 10/10, 10/10 | 0 | Yes |
+| Gemma 4 26B A4B | 1 (busy on 3 of 4 tries) | 33 s | 0 | 10/10 | 0 | Yes |
+| Nemotron 3.5 Super VL | 2 | 128–138 s | 0 | 10/10, 9/10 | 0 | Yes |
+| Gemma 4 31B | 0 (busy on all 6 tries) | – | – | – | – | – |
+
+Every draft that was written passed the checks, and none recommended adjusting ratings by group, which our policy forbids. So the models differ mainly in **availability and speed**: Gemma 4 31B, our earlier default, was never available on the free tier; Super VL is accurate but too close to the 2-minute limit; Lightning wrote every draft, first time, in about a minute. Hence Lightning as the default, with Gemma 4 26B A4B and Super VL as automatic fallbacks.
+
+The test also found a bug: Lightning writes citation IDs with a typographic hyphen (`FAIR‑3`) and sometimes in round brackets, which the citation check missed. The checker now accepts both forms.
+
+Limits: two drafts per model on one dataset is a small sample, and free-tier availability changes day to day. Before the final review, repeat the test (more runs, a second dataset) and have a team member blind-rate the drafts for usefulness. Whatever model is used, the number check and citation check stay on, and the rule-based report is shown if every model fails.
+
+Users can switch to any other free model in Settings; the list is fetched live from OpenRouter because free models come and go. Free models allow about 50 requests a day per account (1,000 a day after buying 10 credits).
 
 The *audited* AI (the tool that suggested the ratings) is simulated in the synthetic dataset: its scores have bias deliberately built in, so we can check that the dashboard finds it.
 

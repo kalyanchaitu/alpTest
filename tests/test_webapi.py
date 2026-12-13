@@ -98,7 +98,7 @@ def test_bad_requests():
 def test_models_fallback_when_offline():
     webapi._models_cache.update(at=0.0, models=None)
     m = webapi.list_models(fetch=lambda: (_ for _ in ()).throw(OSError("offline")))
-    assert m["source"] == "fallback" and m["default"] == "google/gemma-4-31b-it:free"
+    assert m["source"] == "fallback" and m["default"] == "nvidia/nemotron-3.5-lightning:free"
     assert m["models"][-1]["id"] == "openrouter/free" and m["server_key"] is False
 
 
