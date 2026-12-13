@@ -3,164 +3,159 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI Bias Audit · Performance Ratings</title>
-<meta name="description" content="Audits AI-suggested performance ratings for demographic bias and drafts a remediation report.">
+<title>Rating fairness audit</title>
+<meta name="description" content="Checks whether an AI performance-rating tool treats every group of employees fairly, and writes a remediation report.">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚖️</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="topbar">
-  <div class="brand">
-    <span class="logo" aria-hidden="true">⚖️</span>
-    <div>
-      <h1>AI Bias Audit <span class="muted">· Performance Ratings</span></h1>
-      <p class="sub" id="source-line">Loading…</p>
+<header class="bar">
+  <div class="bar-in">
+    <a class="brand" href="#top" aria-label="Rating fairness audit, back to top">
+      <svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true"><path d="M16 4v24M8 28h16M6 10h20M16 6l-0 4" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/><path d="M6 10l-4 9a5 5 0 0 0 8 0zM26 10l-4 9a5 5 0 0 0 8 0z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      <span>Rating fairness audit</span>
+    </a>
+    <div class="bar-actions">
+      <label class="btn quiet file">
+        <input type="file" id="file" accept=".csv,text/csv">
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 13V3m0 0L6 7m4-4 4 4M3 13v3h14v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span>Upload data</span>
+      </label>
+      <button type="button" class="btn quiet" id="open-settings">
+        <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M3 6h8m4 0h2M3 14h2m4 0h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="13" cy="6" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="7" cy="14" r="2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+        <span>Settings</span>
+      </button>
     </div>
   </div>
-  <nav class="topnav" aria-label="Sections">
-    <a href="#overview">Overview</a><a href="#detail">Detail</a><a href="#report">Report</a><a href="#ask">Ask the model</a>
-  </nav>
 </header>
 
-<div class="layout">
-  <aside class="panel" aria-label="Settings">
-    <section>
-      <h2>Data</h2>
-      <label class="file-btn">
-        <input type="file" id="file" accept=".csv,text/csv">
-        <span>Upload ratings CSV</span>
-      </label>
-      <div class="row-btns">
-        <button type="button" class="link" id="use-sample">Use sample data</button>
-        <a class="link" href="/api/sample" download="performance_ratings_template.csv">Download template</a>
+<main id="top">
+  <div id="error" class="notice bad" role="alert" hidden></div>
+
+  <section class="verdict" aria-live="polite">
+    <p class="status" id="status"><span class="spin"></span> Checking the ratings…</p>
+    <h1 id="headline">Is the AI rating tool fair to everyone?</h1>
+    <p class="scope" id="scope"></p>
+  </section>
+
+  <section class="block" id="affected-block" hidden>
+    <h2>Who is affected</h2>
+    <ol class="findings" id="findings"></ol>
+    <p class="aside" id="watch"></p>
+  </section>
+
+  <section class="block" id="compare">
+    <div class="block-head">
+      <h2>Compare groups</h2>
+      <p class="lede">How often the AI gives a top rating, compared with what managers gave the same people.</p>
+    </div>
+    <div class="seg" role="tablist" id="dim-tabs" aria-label="Group by"></div>
+    <div id="dim-chart"></div>
+    <details class="more" id="more">
+      <summary>Show detailed metrics</summary>
+      <div id="dim-detail"></div>
+    </details>
+  </section>
+
+  <section class="block" id="report">
+    <div class="block-head">
+      <h2>Remediation report</h2>
+      <p class="lede">A written report for HR leadership: what the audit found, likely causes, and who should do what by when.</p>
+    </div>
+    <div class="actions">
+      <button type="button" class="btn primary" id="draft-btn">Write report with AI</button>
+      <button type="button" class="btn" id="dl-rules">Download standard report</button>
+      <span class="muted small" id="draft-status"></span>
+    </div>
+    <div id="draft-out"></div>
+    <details class="more">
+      <summary>What the AI receives</summary>
+      <p class="muted small">Only these group-level figures are sent. No names, IDs or individual ratings leave the dashboard. Every number in the AI's reply is checked against them.</p>
+      <pre id="sent-out" class="json"></pre>
+      <button type="button" class="btn small-btn" id="dl-metrics">Download all metrics (.csv)</button>
+    </details>
+  </section>
+
+  <footer class="foot">ISB “AI in Business” Action Learning Project, Team 1. A gap between groups is a reason to investigate, not proof of discrimination. This is not legal advice.</footer>
+</main>
+
+<button type="button" class="ask-fab" id="open-chat" aria-controls="chat-panel">
+  <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path d="M4 4h12v9H9l-4 3v-3H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+  <span>Ask<span class="long"> about these results</span></span>
+</button>
+
+<aside class="drawer" id="chat-panel" aria-label="Ask about these results" hidden>
+  <div class="drawer-head">
+    <h2>Ask about these results</h2>
+    <button type="button" class="icon-btn" id="close-chat" aria-label="Close">✕</button>
+  </div>
+  <p class="muted small drawer-note">The AI sees the same group-level figures as the report, never individual records.</p>
+  <div id="chips" class="chips"></div>
+  <div id="chat" class="chat"></div>
+  <form id="chat-form" class="chat-form">
+    <textarea id="chat-input" rows="2" placeholder="Ask a question about the results" maxlength="2000" aria-label="Your question"></textarea>
+    <div class="chat-btns">
+      <button type="button" class="btn quiet" id="chat-clear">Clear</button>
+      <button type="submit" class="btn primary" id="chat-send">Ask</button>
+    </div>
+  </form>
+</aside>
+
+<dialog id="settings" aria-labelledby="settings-title">
+  <form method="dialog" class="settings">
+    <div class="drawer-head">
+      <h2 id="settings-title">Settings</h2>
+      <button class="icon-btn" value="close" aria-label="Close">✕</button>
+    </div>
+
+    <fieldset>
+      <legend>Data</legend>
+      <p class="muted small" id="data-line"></p>
+      <div class="row">
+        <button type="button" class="btn" id="use-sample">Use sample data</button>
+        <a class="btn" href="/api/sample" download="performance_ratings_template.csv">Download template</a>
       </div>
-      <p class="hint">One row per employee: <code>ai_score</code> or <code>ai_rating</code>, <code>management_score</code> or <code>management_rating</code> (the benchmark), and columns such as <code>gender</code>, <code>age_group</code>, <code>region</code>. Files are processed in memory and not stored.</p>
-    </section>
+      <p class="hint">Your file needs one row per employee with an <code>ai_score</code> or <code>ai_rating</code>, a <code>management_score</code> or <code>management_rating</code>, and columns such as <code>gender</code>, <code>age_group</code> and <code>region</code>. Files are read in memory and not stored.</p>
+    </fieldset>
 
-    <section>
-      <h2>Compare groups by <span class="muted small">(up to 3)</span></h2>
+    <fieldset>
+      <legend>Compare groups by <span class="muted">(up to 3)</span></legend>
       <div id="dims" class="checks"></div>
-    </section>
+    </fieldset>
 
-    <section id="dept-wrap" hidden>
-      <h2><label for="dept">Department</label></h2>
+    <fieldset id="dept-wrap" hidden>
+      <legend><label for="dept">Department</label></legend>
       <select id="dept"></select>
-    </section>
+    </fieldset>
 
-    <section>
-      <h2>Count as a top rating</h2>
-      <div id="top" class="radios"></div>
-    </section>
+    <fieldset>
+      <legend>What counts as a top rating</legend>
+      <div id="top-opts" class="checks"></div>
+    </fieldset>
 
-    <section>
-      <h2><label for="thr">Impact ratio threshold</label> <output id="thr-out">0.80</output></h2>
-      <input type="range" id="thr" min="0.5" max="0.95" step="0.05" value="0.8">
-      <p class="hint">0.80 = the four-fifths rule. Groups below it are flagged.</p>
-    </section>
+    <fieldset>
+      <legend><label for="thr">Flag a group below this impact ratio</label></legend>
+      <div class="range"><input type="range" id="thr" min="0.5" max="0.95" step="0.05" value="0.8"><output id="thr-out">0.80</output></div>
+      <p class="hint">0.80 is the four-fifths rule: a group is flagged if it gets top ratings less than 80% as often as the best-rated group.</p>
+    </fieldset>
 
-    <section>
-      <h2><label for="model">AI model</label></h2>
+    <fieldset>
+      <legend><label for="model">AI model</label></legend>
       <select id="model"><option>Loading models…</option></select>
       <p class="hint" id="ai-status"></p>
       <details class="keybox">
         <summary>Use my own OpenRouter key</summary>
-        <input type="password" id="own-key" placeholder="sk-or-…" autocomplete="off">
-        <p class="hint">Kept in this browser tab only and sent with your AI requests. Useful when the shared daily free limit is used up.</p>
+        <input type="password" id="own-key" placeholder="sk-or-…" autocomplete="off" aria-label="Your OpenRouter key">
+        <p class="hint">Kept in this browser tab only. Useful when the shared free limit is used up.</p>
       </details>
-    </section>
-  </aside>
+    </fieldset>
 
-  <main>
-    <div id="error" class="alert" role="alert" hidden></div>
-
-    <details class="howto">
-      <summary>How to read this dashboard</summary>
-      <ul>
-        <li><b>The question:</b> does the AI rating tool give top ratings to every group as often as it should?</li>
-        <li><b>Management rating</b> is the benchmark: what each manager concluded about the employee's actual performance.</li>
-        <li><b>Top-rating rate:</b> the share of a group the AI rated top. <b>Impact ratio:</b> a group's rate divided by the best group's rate. Below the threshold (0.80, the four-fifths rule) is a red flag.</li>
-        <li><b>Parity difference:</b> the gap in percentage points between the highest and lowest top-rating rates.</li>
-        <li><b>Equalised odds:</b> of employees managers rated top, does the AI also rate them top equally often in every group (<i>true positive rate</i>)? Of the rest, does it hand out unearned top ratings equally often (<i>false positive rate</i>)?</li>
-        <li><b>AI − manager score:</b> how many points, on average, the AI scores a group above (+) or below (−) its managers.</li>
-        <li>Groups with fewer than 30 employees are shown in grey and left out of the summary figures.</li>
-      </ul>
-    </details>
-
-    <section id="overview" class="block">
-      <div class="kpis" id="kpis"></div>
-      <div class="card">
-        <div class="card-head">
-          <h2>Impact ratio overview</h2>
-          <p class="sub">Each group's AI top-rating rate relative to the best group in that dimension.</p>
-        </div>
-        <div id="heatmap" class="heatmap"></div>
-        <p class="legend-line" id="heat-legend"></p>
-      </div>
-    </section>
-
-    <section id="detail" class="block">
-      <div class="card">
-        <div class="card-head">
-          <h2>Detail by dimension</h2>
-        </div>
-        <div class="tabs" role="tablist" id="dim-tabs"></div>
-        <div id="dim-panel"></div>
-      </div>
-    </section>
-
-    <section id="report" class="block">
-      <div class="card">
-        <div class="card-head split">
-          <div>
-            <h2>Remediation report</h2>
-            <p class="sub">The dashboard calculates every number. The model only writes the narrative, from group-level figures.</p>
-          </div>
-          <div class="row-btns">
-            <button type="button" class="btn ghost" id="dl-rules">Rule-based report (.md)</button>
-            <button type="button" class="btn ghost" id="dl-metrics">Metrics (.csv)</button>
-          </div>
-        </div>
-        <div class="tabs" role="tablist">
-          <button role="tab" class="tab active" data-rtab="ai" aria-selected="true">AI-drafted</button>
-          <button role="tab" class="tab" data-rtab="rules" aria-selected="false">Rule-based</button>
-          <button role="tab" class="tab" data-rtab="sent" aria-selected="false">What's sent to the model</button>
-        </div>
-        <div data-rpanel="ai">
-          <div class="row-btns">
-            <button type="button" class="btn primary" id="draft-btn">Draft report with AI</button>
-            <span class="muted small" id="draft-status"></span>
-          </div>
-          <div id="draft-out"></div>
-        </div>
-        <div data-rpanel="rules" hidden><div id="rules-out" class="doc"></div></div>
-        <div data-rpanel="sent" hidden>
-          <p class="sub">Exactly this JSON is sent to the model. No employee rows, IDs or names leave the dashboard.</p>
-          <pre id="sent-out" class="json"></pre>
-        </div>
-      </div>
-    </section>
-
-    <section id="ask" class="block">
-      <div class="card">
-        <div class="card-head">
-          <h2>Ask the model</h2>
-          <p class="sub">Questions about these results. The model sees the same group-level figures as the report, never individual records.</p>
-        </div>
-        <div id="chips" class="chips"></div>
-        <div id="chat" class="chat" aria-live="polite"></div>
-        <form id="chat-form" class="chat-form">
-          <textarea id="chat-input" rows="2" placeholder="e.g. Is the gap for 45+ employees coming from the AI or from managers?" maxlength="2000"></textarea>
-          <div class="row-btns">
-            <button type="submit" class="btn primary" id="chat-send">Ask</button>
-            <button type="button" class="btn ghost" id="chat-clear">Clear</button>
-          </div>
-        </form>
-      </div>
-    </section>
-
-    <footer class="foot">ISB “AI in Business” Action Learning Project · Team 1 · A statistical disparity is a reason to investigate, not proof of discrimination. Not legal advice.</footer>
-  </main>
-</div>
+    <div class="row end"><button class="btn primary" value="close">Done</button></div>
+  </form>
+</dialog>
 
 <div id="tip" class="tip" role="tooltip" hidden></div>
 <script src="app.js"></script>

@@ -241,8 +241,13 @@ def _model(body: dict) -> str:
     return model
 
 
+FALLBACK_CHAIN = ["nvidia/nemotron-3.5-lightning:free", "google/gemma-4-31b-it:free", "openrouter/free"]
+
+
 def _call(messages, key, model):
-    return llm_report.call_openrouter(messages, key, model, timeout=LLM_TIMEOUT_S)
+    """Ask the chosen model; if it is busy, OpenRouter falls back to two other free models."""
+    fallbacks = [m for m in FALLBACK_CHAIN if m != model][:2]
+    return llm_report.call_openrouter(messages, key, model, timeout=LLM_TIMEOUT_S, fallbacks=fallbacks)
 
 
 def draft(body: dict, headers: dict, caller=None) -> dict:

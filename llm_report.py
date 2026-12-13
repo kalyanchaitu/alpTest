@@ -135,9 +135,16 @@ class Draft:
 
 
 def call_openrouter(messages: list[dict], api_key: str, model: str = DEFAULT_MODEL,
-                    timeout: int = TIMEOUT_S) -> tuple[str, str]:
-    """Return (text, model_used). Raises LLMError with a readable message."""
-    body = json.dumps({"model": model, "messages": messages, "temperature": 0.3}).encode()
+                    timeout: int = TIMEOUT_S, fallbacks: list[str] | None = None) -> tuple[str, str]:
+    """Return (text, model_used). Raises LLMError with a readable message.
+
+    `fallbacks` are tried by OpenRouter, in order, if `model` is busy or unavailable (free models often are).
+    The model that actually answered is returned, so it can be shown on the report."""
+    req_body = {"model": model, "messages": messages, "temperature": 0.3}
+    chain = [m for m in dict.fromkeys([model, *(fallbacks or [])]) if m]
+    if len(chain) > 1:
+        req_body["models"] = chain[:3]
+    body = json.dumps(req_body).encode()
     req = urllib.request.Request(API_URL, data=body, method="POST", headers={
         "Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
         "HTTP-Referer": "https://github.com/kalyanchaitu/alpTest", "X-Title": "AI Bias Audit Dashboard"})
@@ -154,7 +161,8 @@ def call_openrouter(messages: list[dict], api_key: str, model: str = DEFAULT_MOD
                  402: "The account has no credit for this model. Pick a free model (one ending in ':free').",
                  404: "That model is not available right now (free models come and go). Pick another, or allow free "
                       "models in OpenRouter → Settings → Privacy.",
-                 429: "Free-model limit reached (50 requests a day without credits). Try again later."}
+                 429: "The free models are busy right now, or the daily free limit (about 50 requests) is used up. "
+                      "Wait a minute and try again, or pick another model in Settings."}
         raise LLMError(f"OpenRouter error {e.code}: {detail or e.reason}. {hints.get(e.code, '')}".strip()) from e
     except (urllib.error.URLError, TimeoutError) as e:
         raise LLMError(f"Could not reach OpenRouter: {getattr(e, 'reason', e)}") from e
