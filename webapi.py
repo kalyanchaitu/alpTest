@@ -1,0 +1,321 @@
+"""JSON API behind the web dashboard (public/index.html).
+
+One request handler serves every route, so the same code runs on Vercel (api/index.py) and locally
+(dev_server.py). All numbers come from audit.py; the LLM only writes text (llm_report.py).
+
+Routes
+------
+GET  /api/models   free OpenRouter models for the model picker, plus whether AI features are switched on
+GET  /api/sample   the sample / template CSV
+POST /api/audit    {csv?, dims?, top?, thr?, dept?}          -> all metrics, charts data, rule-based report
+POST /api/report   {payload, model}                          -> AI-drafted remediation report
+POST /api/chat     {payload, messages:[{role, content}], model} -> answer about the audit results
+
+Settings (environment variables, e.g. Vercel → Project → Settings → Environment Variables)
+OPENROUTER_API_KEY   enables the AI report and chat
+OPENROUTER_MODEL     optional default model id
+A user can also send their own key in the `X-OpenRouter-Key` header; it is used for that request only.
+"""
+from __future__ import annotations
+
+import io
+import json
+import math
+import os
+import time
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+import audit
+import llm_report
+
+ROOT = Path(__file__).resolve().parent
+SAMPLE_PATH = ROOT / "data" / "sample_performance_ratings.csv"
+SAMPLE_NAME = "Synthetic sample data"
+MAX_CSV_BYTES = 4_000_000
+MAX_PAYLOAD_BYTES = 80_000
+MAX_TURNS = 12
+MAX_MESSAGE_CHARS = 4_000
+LLM_TIMEOUT_S = 55
+
+# Shown if OpenRouter's model list can't be fetched. Checked against OpenRouter's list on 7 Dec 2026.
+FALLBACK_MODELS = [
+    {"id": "google/gemma-4-31b-it:free", "name": "Google: Gemma 4 31B (free)", "context": 262144},
+    {"id": "nvidia/nemotron-3-ultra-550b-a55b:free", "name": "NVIDIA: Nemotron 3 Ultra (free)", "context": 1000000},
+    {"id": "nvidia/nemotron-3.5-lightning:free", "name": "NVIDIA: Nemotron 3.5 Lightning (free)", "context": 1000000},
+    {"id": "google/gemma-4-26b-a4b-it:free", "name": "Google: Gemma 4 26B A4B (free)", "context": 262144},
+]
+AUTO_MODEL = {"id": "openrouter/free", "name": "Auto: any free model (varies each time)", "context": 200000}
+PREFERRED_DEFAULTS = ["google/gemma-4-31b-it:free", "nvidia/nemotron-3-ultra-550b-a55b:free"]
+_models_cache: dict = {"at": 0.0, "models": None}
+
+
+class ApiError(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+# --------------------------------------------------------------------------- helpers
+def clean(v):
+    """Make numpy/pandas values JSON-safe (NaN -> None)."""
+    if isinstance(v, dict):
+        return {str(k): clean(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [clean(x) for x in v]
+    if isinstance(v, (np.bool_, bool)):
+        return bool(v)
+    if isinstance(v, (np.integer,)):
+        return int(v)
+    if isinstance(v, (np.floating, float)):
+        return None if math.isnan(float(v)) else float(v)
+    if v is None or (isinstance(v, str)):
+        return v
+    try:
+        if pd.isna(v):
+            return None
+    except (TypeError, ValueError):
+        pass
+    return v
+
+
+def read_sample() -> pd.DataFrame:
+    return pd.read_csv(SAMPLE_PATH)
+
+
+def api_key_from(headers: dict) -> tuple[str | None, str]:
+    user = (headers.get("x-openrouter-key") or "").strip()
+    if user:
+        return user, "yours"
+    env = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    return (env or None), ("server" if env else "none")
+
+
+# --------------------------------------------------------------------------- audit
+def run_audit(body: dict) -> dict:
+    text = body.get("csv")
+    if text:
+        if len(text.encode()) > MAX_CSV_BYTES:
+            raise ApiError("The file is larger than 4 MB. Upload a smaller extract.")
+        try:
+            raw = pd.read_csv(io.StringIO(text))
+        except Exception as e:
+            raise ApiError(f"Could not read the CSV: {e}")
+        source = str(body.get("name") or "Uploaded file")
+    else:
+        raw = read_sample()
+        source = SAMPLE_NAME
+
+    top = body.get("top") or "Exceeds or Outstanding"
+    if top not in audit.TOP_BANDS:
+        raise ApiError(f"Unknown top-rating option: {top}")
+    try:
+        thr = float(body.get("thr", 0.8))
+    except (TypeError, ValueError):
+        raise ApiError("The threshold must be a number.")
+    if not 0.5 <= thr <= 0.95:
+        raise ApiError("The threshold must be between 0.50 and 0.95.")
+
+    candidates = audit.candidate_dims(raw)
+    dept_col = next((c for c in raw.columns if c.strip().lower() in ("department", "function")), None)
+    dept_values = sorted(raw[dept_col].dropna().astype(str).unique()) if dept_col else []
+    dept = body.get("dept") or "All"
+    if dept_col and dept != "All":
+        if dept not in dept_values:
+            raise ApiError(f"Department not found: {dept}")
+        raw = raw[raw[dept_col].astype(str) == dept]
+        source += f" · {dept} only"
+
+    dims = body.get("dims")
+    if dims:
+        dims = [d for d in dims if d in candidates and d != (dept_col if dept != "All" else None)][:3]
+    dims = dims or None
+    if dims is None and dept_col and dept != "All":
+        dims = [c for c in candidates if c != dept_col][:3] or None
+    try:
+        p = audit.prepare(raw, dims, top)
+    except ValueError as e:
+        raise ApiError(str(e))
+
+    results = [audit.analyse(p, d, thr) for d in p.dims]
+    recs = audit.recommendations(results, thr, p)
+    payload = llm_report.build_payload(results, p, thr, source)
+    worst = min(results, key=lambda r: r.worst_di)
+
+    dims_out = []
+    for r in results:
+        groups = r.groups.drop(columns=["tp", "fn", "fp", "tn"], errors="ignore")
+        dist = {}
+        if p.has_bands:
+            d = audit.rating_distribution(p, r.dim)
+            for row in d.itertuples():
+                dist.setdefault(str(row.group), {}).setdefault(row.source, {})[row.band] = float(row.share)
+        dims_out.append({
+            "dim": r.dim, "label": audit.label(r.dim), "status": r.status, "status_text": audit.STATUS_TEXT[r.status],
+            "reference": r.reference, "dpd": r.dpd, "eod": r.eod, "tpr_gap": r.tpr_gap, "fpr_gap": r.fpr_gap,
+            "worst_group": r.worst_group, "worst_di": r.worst_di,
+            "groups": groups.to_dict(orient="records"), "distribution": dist})
+
+    metrics_csv = pd.concat([r.groups.assign(dimension=r.dim) for r in results])[
+        ["dimension", "group", "n", "selected", "selection_rate", "mgmt_rate", "impact_ratio", "ai_avg",
+         "mgmt_avg", "score_gap", "tpr", "fpr", "status"]].to_csv(index=False)
+
+    return clean({
+        "source": source,
+        "employees": len(p.df),
+        "settings": {"dims": p.dims, "top": top, "thr": thr, "dept": dept},
+        "options": {"candidates": candidates, "dept_column": dept_col, "departments": dept_values,
+                    "top_options": list(audit.TOP_BANDS), "bands": audit.BANDS, "min_n": audit.MIN_N},
+        "has_truth": p.has_truth, "has_scores": p.has_scores, "has_bands": p.has_bands,
+        "overall": {"ai_top_rate": float(p.df["decision"].mean()),
+                    "mgmt_top_rate": float(p.df["qualified"].mean()) if p.has_truth else None,
+                    "flagged": sum(r.status == "bad" for r in results), "dimensions": len(results),
+                    "worst_di": worst.worst_di, "worst_group": worst.worst_group, "worst_dim": audit.label(worst.dim)},
+        "dims": dims_out,
+        "summary": audit.summary_text(results, thr, p),
+        "method": audit.method_text(thr, p),
+        "recommendations": [{"priority": x.priority, "title": x.title, "finding": x.finding, "actions": x.actions}
+                            for x in recs],
+        "report_md": audit.report_markdown(results, p, thr, source),
+        "metrics_csv": metrics_csv,
+        "payload": payload,
+    })
+
+
+# --------------------------------------------------------------------------- models
+def _fetch_free_models() -> list[dict]:
+    req = urllib.request.Request("https://openrouter.ai/api/v1/models",
+                                 headers={"User-Agent": "ai-bias-audit-dashboard"})
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        data = json.loads(resp.read().decode()).get("data", [])
+    out = []
+    for m in data:
+        mid = m.get("id", "")
+        arch = m.get("architecture") or {}
+        outputs = arch.get("output_modalities") or ["text"]
+        if mid.endswith(":free") and "text" in outputs:
+            out.append({"id": mid, "name": m.get("name") or mid, "context": m.get("context_length")})
+    return sorted(out, key=lambda m: (m["id"] not in PREFERRED_DEFAULTS, m["name"]))
+
+
+def list_models(fetch=_fetch_free_models) -> dict:
+    now = time.time()
+    source = "live"
+    if _models_cache["models"] is None or now - _models_cache["at"] > 3600:
+        try:
+            models = fetch() or []
+            if not models:
+                raise ValueError("empty list")
+            _models_cache.update(at=now, models=models)
+        except Exception:
+            source = "fallback"
+            models = _models_cache["models"] or FALLBACK_MODELS
+    else:
+        models = _models_cache["models"]
+    ids = [m["id"] for m in models]
+    env_default = os.environ.get("OPENROUTER_MODEL", "").strip()
+    default = env_default or next((d for d in PREFERRED_DEFAULTS if d in ids), ids[0] if ids else AUTO_MODEL["id"])
+    if env_default and env_default not in ids and env_default != AUTO_MODEL["id"]:
+        models = [{"id": env_default, "name": env_default, "context": None}] + models
+    return {"models": models + [AUTO_MODEL], "default": default, "source": source,
+            "server_key": bool(os.environ.get("OPENROUTER_API_KEY", "").strip())}
+
+
+# --------------------------------------------------------------------------- LLM
+def _check_payload(body: dict) -> dict:
+    payload = body.get("payload")
+    if not isinstance(payload, dict) or "dimensions" not in payload:
+        raise ApiError("Run the audit first: no audit results were sent.")
+    if len(json.dumps(payload)) > MAX_PAYLOAD_BYTES:
+        raise ApiError("The audit summary is too large to send to the model.")
+    return payload
+
+
+def _model(body: dict) -> str:
+    model = str(body.get("model") or "").strip() or list_models()["default"]
+    if len(model) > 120 or " " in model:
+        raise ApiError("Invalid model id.")
+    return model
+
+
+def _call(messages, key, model):
+    return llm_report.call_openrouter(messages, key, model, timeout=LLM_TIMEOUT_S)
+
+
+def draft(body: dict, headers: dict, caller=None) -> dict:
+    payload = _check_payload(body)
+    key, key_source = api_key_from(headers)
+    if not key:
+        raise ApiError("AI features are off: no OpenRouter API key is set on the server. "
+                       "Add OPENROUTER_API_KEY in the deployment settings, or enter your own key.", 503)
+    model = _model(body)
+    try:
+        text, used = (caller or _call)(llm_report.build_messages(payload), key, model)
+    except llm_report.LLMError as e:
+        raise ApiError(str(e), 502)
+    return {"text": text, "model": used, "requested_model": model, "key": key_source,
+            "unverified": llm_report.unverified_numbers(text, payload)}
+
+
+def chat(body: dict, headers: dict, caller=None) -> dict:
+    payload = _check_payload(body)
+    msgs = body.get("messages")
+    if not isinstance(msgs, list) or not msgs:
+        raise ApiError("Ask a question first.")
+    history = []
+    for m in msgs[-MAX_TURNS:]:
+        role, content = (m or {}).get("role"), str((m or {}).get("content") or "").strip()
+        if role not in ("user", "assistant") or not content:
+            continue
+        history.append({"role": role, "content": content[:MAX_MESSAGE_CHARS]})
+    if not history or history[-1]["role"] != "user":
+        raise ApiError("The last message must be a question.")
+    key, key_source = api_key_from(headers)
+    if not key:
+        raise ApiError("AI features are off: no OpenRouter API key is set on the server. "
+                       "Add OPENROUTER_API_KEY in the deployment settings, or enter your own key.", 503)
+    model = _model(body)
+    try:
+        text, used = (caller or _call)(llm_report.build_chat_messages(payload, history), key, model)
+    except llm_report.LLMError as e:
+        raise ApiError(str(e), 502)
+    return {"text": text, "model": used, "requested_model": model, "key": key_source,
+            "unverified": llm_report.unverified_numbers(text, payload)}
+
+
+# --------------------------------------------------------------------------- dispatcher
+def handle(method: str, route: str, headers: dict, body: bytes) -> tuple[int, str, bytes]:
+    """Return (status, content_type, body). `route` is the part after /api/, e.g. "audit"."""
+    headers = {k.lower(): v for k, v in (headers or {}).items()}
+    route = route.strip("/").split("?")[0]
+    try:
+        if method == "GET" and route == "models":
+            return _json(200, list_models())
+        if method == "GET" and route == "sample":
+            return 200, "text/csv; charset=utf-8", SAMPLE_PATH.read_bytes()
+        if method == "POST" and route in ("audit", "report", "chat"):
+            try:
+                data = json.loads(body.decode() or "{}")
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise ApiError("The request body is not valid JSON.")
+            if not isinstance(data, dict):
+                raise ApiError("The request body must be a JSON object.")
+            if route == "audit":
+                return _json(200, run_audit(data))
+            if route == "report":
+                return _json(200, draft(data, headers))
+            return _json(200, chat(data, headers))
+        if method == "GET" and route == "health":
+            return _json(200, {"ok": True})
+        raise ApiError(f"Not found: {method} /api/{route}", 404)
+    except ApiError as e:
+        return _json(e.status, {"error": str(e)})
+    except Exception as e:  # unexpected: keep the message short, never echo data
+        return _json(500, {"error": f"Server error: {type(e).__name__}. Check the file format and try again."})
+
+
+def _json(status: int, obj) -> tuple[int, str, bytes]:
+    return status, "application/json; charset=utf-8", json.dumps(obj, allow_nan=False).encode()

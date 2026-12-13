@@ -5,3 +5,6 @@ __pycache__/
 # never commit real employee data
 data/private/
 .streamlit/secrets.toml
+.vercel/
+.env
+.env.local

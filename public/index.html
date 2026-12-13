@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Bias Audit · Performance Ratings</title>
+<meta name="description" content="Audits AI-suggested performance ratings for demographic bias and drafts a remediation report.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚖️</text></svg>">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">⚖️</span>
+    <div>
+      <h1>AI Bias Audit <span class="muted">· Performance Ratings</span></h1>
+      <p class="sub" id="source-line">Loading…</p>
+    </div>
+  </div>
+  <nav class="topnav" aria-label="Sections">
+    <a href="#overview">Overview</a><a href="#detail">Detail</a><a href="#report">Report</a><a href="#ask">Ask the model</a>
+  </nav>
+</header>
+
+<div class="layout">
+  <aside class="panel" aria-label="Settings">
+    <section>
+      <h2>Data</h2>
+      <label class="file-btn">
+        <input type="file" id="file" accept=".csv,text/csv">
+        <span>Upload ratings CSV</span>
+      </label>
+      <div class="row-btns">
+        <button type="button" class="link" id="use-sample">Use sample data</button>
+        <a class="link" href="/api/sample" download="performance_ratings_template.csv">Download template</a>
+      </div>
+      <p class="hint">One row per employee: <code>ai_score</code> or <code>ai_rating</code>, <code>management_score</code> or <code>management_rating</code> (the benchmark), and columns such as <code>gender</code>, <code>age_group</code>, <code>region</code>. Files are processed in memory and not stored.</p>
+    </section>
+
+    <section>
+      <h2>Compare groups by <span class="muted small">(up to 3)</span></h2>
+      <div id="dims" class="checks"></div>
+    </section>
+
+    <section id="dept-wrap" hidden>
+      <h2><label for="dept">Department</label></h2>
+      <select id="dept"></select>
+    </section>
+
+    <section>
+      <h2>Count as a top rating</h2>
+      <div id="top" class="radios"></div>
+    </section>
+
+    <section>
+      <h2><label for="thr">Impact ratio threshold</label> <output id="thr-out">0.80</output></h2>
+      <input type="range" id="thr" min="0.5" max="0.95" step="0.05" value="0.8">
+      <p class="hint">0.80 = the four-fifths rule. Groups below it are flagged.</p>
+    </section>
+
+    <section>
+      <h2><label for="model">AI model</label></h2>
+      <select id="model"><option>Loading models…</option></select>
+      <p class="hint" id="ai-status"></p>
+      <details class="keybox">
+        <summary>Use my own OpenRouter key</summary>
+        <input type="password" id="own-key" placeholder="sk-or-…" autocomplete="off">
+        <p class="hint">Kept in this browser tab only and sent with your AI requests. Useful when the shared daily free limit is used up.</p>
+      </details>
+    </section>
+  </aside>
+
+  <main>
+    <div id="error" class="alert" role="alert" hidden></div>
+
+    <details class="howto">
+      <summary>How to read this dashboard</summary>
+      <ul>
+        <li><b>The question:</b> does the AI rating tool give top ratings to every group as often as it should?</li>
+        <li><b>Management rating</b> is the benchmark: what each manager concluded about the employee's actual performance.</li>
+        <li><b>Top-rating rate:</b> the share of a group the AI rated top. <b>Impact ratio:</b> a group's rate divided by the best group's rate. Below the threshold (0.80, the four-fifths rule) is a red flag.</li>
+        <li><b>Parity difference:</b> the gap in percentage points between the highest and lowest top-rating rates.</li>
+        <li><b>Equalised odds:</b> of employees managers rated top, does the AI also rate them top equally often in every group (<i>true positive rate</i>)? Of the rest, does it hand out unearned top ratings equally often (<i>false positive rate</i>)?</li>
+        <li><b>AI − manager score:</b> how many points, on average, the AI scores a group above (+) or below (−) its managers.</li>
+        <li>Groups with fewer than 30 employees are shown in grey and left out of the summary figures.</li>
+      </ul>
+    </details>
+
+    <section id="overview" class="block">
+      <div class="kpis" id="kpis"></div>
+      <div class="card">
+        <div class="card-head">
+          <h2>Impact ratio overview</h2>
+          <p class="sub">Each group's AI top-rating rate relative to the best group in that dimension.</p>
+        </div>
+        <div id="heatmap" class="heatmap"></div>
+        <p class="legend-line" id="heat-legend"></p>
+      </div>
+    </section>
+
+    <section id="detail" class="block">
+      <div class="card">
+        <div class="card-head">
+          <h2>Detail by dimension</h2>
+        </div>
+        <div class="tabs" role="tablist" id="dim-tabs"></div>
+        <div id="dim-panel"></div>
+      </div>
+    </section>
+
+    <section id="report" class="block">
+      <div class="card">
+        <div class="card-head split">
+          <div>
+            <h2>Remediation report</h2>
+            <p class="sub">The dashboard calculates every number. The model only writes the narrative, from group-level figures.</p>
+          </div>
+          <div class="row-btns">
+            <button type="button" class="btn ghost" id="dl-rules">Rule-based report (.md)</button>
+            <button type="button" class="btn ghost" id="dl-metrics">Metrics (.csv)</button>
+          </div>
+        </div>
+        <div class="tabs" role="tablist">
+          <button role="tab" class="tab active" data-rtab="ai" aria-selected="true">AI-drafted</button>
+          <button role="tab" class="tab" data-rtab="rules" aria-selected="false">Rule-based</button>
+          <button role="tab" class="tab" data-rtab="sent" aria-selected="false">What's sent to the model</button>
+        </div>
+        <div data-rpanel="ai">
+          <div class="row-btns">
+            <button type="button" class="btn primary" id="draft-btn">Draft report with AI</button>
+            <span class="muted small" id="draft-status"></span>
+          </div>
+          <div id="draft-out"></div>
+        </div>
+        <div data-rpanel="rules" hidden><div id="rules-out" class="doc"></div></div>
+        <div data-rpanel="sent" hidden>
+          <p class="sub">Exactly this JSON is sent to the model. No employee rows, IDs or names leave the dashboard.</p>
+          <pre id="sent-out" class="json"></pre>
+        </div>
+      </div>
+    </section>
+
+    <section id="ask" class="block">
+      <div class="card">
+        <div class="card-head">
+          <h2>Ask the model</h2>
+          <p class="sub">Questions about these results. The model sees the same group-level figures as the report, never individual records.</p>
+        </div>
+        <div id="chips" class="chips"></div>
+        <div id="chat" class="chat" aria-live="polite"></div>
+        <form id="chat-form" class="chat-form">
+          <textarea id="chat-input" rows="2" placeholder="e.g. Is the gap for 45+ employees coming from the AI or from managers?" maxlength="2000"></textarea>
+          <div class="row-btns">
+            <button type="submit" class="btn primary" id="chat-send">Ask</button>
+            <button type="button" class="btn ghost" id="chat-clear">Clear</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <footer class="foot">ISB “AI in Business” Action Learning Project · Team 1 · A statistical disparity is a reason to investigate, not proof of discrimination. Not legal advice.</footer>
+  </main>
+</div>
+
+<div id="tip" class="tip" role="tooltip" hidden></div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,12 +1,19 @@
-"""AI Bias Audit Dashboard for AI-suggested performance ratings (Streamlit).
+"""AI Bias Audit Dashboard for AI-suggested performance ratings (Streamlit version).
 
-Run locally:  streamlit run app.py
+The main dashboard is now the web app (public/ + api/, see README). This Streamlit version is kept as a
+fallback and uses the same audit.py and llm_report.py.
+
+Run locally from the repository root:  streamlit run streamlit_app/app.py
 """
 import hashlib
 import json
 import os
 from html import escape
+import sys
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -18,7 +25,7 @@ from audit import BANDS, MIN_N, STATUS_TEXT, TOP_BANDS, label, pct, pts, r2
 
 st.set_page_config(page_title="Performance Rating Bias Audit", page_icon="⚖️", layout="wide")
 
-SAMPLE_PATH = Path(__file__).parent / "data" / "sample_performance_ratings.csv"
+SAMPLE_PATH = ROOT / "data" / "sample_performance_ratings.csv"
 COLORS = {"bad": "#d6336c", "warn": "#f08c00", "ok": "#3b5bdb", "small": "#adb5bd"}
 CELL_BG = {"bad": "rgba(214,51,108,.14)", "warn": "rgba(240,140,0,.16)", "ok": "rgba(47,158,68,.14)", "small": "rgba(134,142,150,.14)"}
 CELL_FG = {"bad": "#c2255c", "warn": "#b35c00", "ok": "#2b8a3e", "small": "#868e96"}

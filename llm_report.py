@@ -12,8 +12,9 @@ Design
 Configuration (Streamlit secrets or environment variables)
 ----------------------------------------------------------
 OPENROUTER_API_KEY   required to enable the AI draft
-OPENROUTER_MODEL     optional, default "openrouter/free" (OpenRouter picks a currently free model);
-                     set a specific model such as "<provider>/<model>:free" for consistent output
+OPENROUTER_MODEL     optional; default "google/gemma-4-31b-it:free" (a named free model, so the output is
+                     consistent and we can say which model wrote it). "openrouter/free" lets OpenRouter
+                     pick any free model each time.
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ import audit
 from audit import MIN_N, STATUS_TEXT, label
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
-DEFAULT_MODEL = "openrouter/free"
+DEFAULT_MODEL = "google/gemma-4-31b-it:free"
 TIMEOUT_S = 90
 
 SYSTEM_PROMPT = """You are an HR analytics and AI-fairness specialist writing an audit report for HR leadership \
@@ -97,6 +98,25 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
     }
 
 
+CHAT_PROMPT = """You are an HR analytics and AI-fairness specialist helping an HR team understand a bias audit of \
+an AI tool that suggests annual performance ratings at a manufacturing company. Management ratings are the \
+benchmark of actual performance. The audit results (group-level metrics only, already calculated) are below.
+
+Rules:
+- Answer the user's question directly and briefly (usually under 200 words), in plain language for HR readers.
+- Use ONLY the numbers in the audit data. Do not calculate new statistics or invent figures; copy numbers exactly.
+- If the data cannot answer the question, say so and suggest what extra data or analysis would be needed.
+- Explain metrics (impact ratio, parity difference, equalised odds, true/false positive rate) when asked.
+- Describe causes as hypotheses to investigate, not facts. Do not recommend adjusting scores by group.
+- You have no access to individual employee records and must not speculate about individuals.
+- Use Markdown (short paragraphs, bullets or a small table) when it helps."""
+
+
+def build_chat_messages(payload: dict, history: list[dict]) -> list[dict]:
+    system = CHAT_PROMPT + "\n\nAudit data (JSON):\n```json\n" + json.dumps(payload, indent=1) + "\n```"
+    return [{"role": "system", "content": system}] + list(history)
+
+
 def build_messages(payload: dict) -> list[dict]:
     return [{"role": "system", "content": SYSTEM_PROMPT},
             {"role": "user", "content": "Audit data (JSON):\n```json\n" + json.dumps(payload, indent=1) + "\n```\n\n"
@@ -131,8 +151,9 @@ def call_openrouter(messages: list[dict], api_key: str, model: str = DEFAULT_MOD
         except Exception:
             pass
         hints = {401: "The API key was rejected. Check OPENROUTER_API_KEY.",
-                 402: "The account has no credit for this model. Use a free model (openrouter/free or a ':free' model).",
-                 404: "No model matched. If you use free models, allow them in OpenRouter → Settings → Privacy.",
+                 402: "The account has no credit for this model. Pick a free model (one ending in ':free').",
+                 404: "That model is not available right now (free models come and go). Pick another, or allow free "
+                      "models in OpenRouter → Settings → Privacy.",
                  429: "Free-model limit reached (50 requests a day without credits). Try again later."}
         raise LLMError(f"OpenRouter error {e.code}: {detail or e.reason}. {hints.get(e.code, '')}".strip()) from e
     except (urllib.error.URLError, TimeoutError) as e:
@@ -144,7 +165,7 @@ def call_openrouter(messages: list[dict], api_key: str, model: str = DEFAULT_MOD
     except (KeyError, IndexError, TypeError) as e:
         raise LLMError("OpenRouter returned an unexpected response.") from e
     if not text.strip():
-        raise LLMError("The model returned an empty report. Try again; the free router may pick another model.")
+        raise LLMError("The model returned an empty answer. Try again, or pick another model.")
     return text.strip(), data.get("model", model)
 
 

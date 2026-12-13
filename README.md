@@ -1,50 +1,78 @@
 # AI Bias Audit Dashboard — Performance Ratings
 
-A Streamlit dashboard that checks AI-suggested annual performance ratings for demographic bias. It compares the AI's ratings with the managers' ratings across gender, age group and region, shows where the AI treats groups differently, and writes a remediation report.
+A lightweight web dashboard that checks AI-suggested annual performance ratings for demographic bias. It compares the AI's ratings with the managers' ratings across gender, age group and region, shows where the AI treats groups differently, drafts a remediation report with an LLM, and lets HR ask the model questions about the results.
 
 ISB "AI in Business" ALP project, Team 1.
 
-## What it does
+## How it works
 
-- **Compares groups** (up to three dimensions at a time, by default gender, age group and region), optionally within one department.
-- **Fairness metrics** for the share of each group the AI gives a top rating (Exceeds or Outstanding, or Outstanding only):
-  - **Impact ratio**: a group's top-rating rate divided by the best group's rate; below 0.80 fails the four-fifths rule (threshold adjustable).
-  - **Parity difference**: the gap between the highest and lowest top-rating rates.
-  - **Equalised odds**: compares the AI rating with the management rating, the benchmark of actual performance. The true positive rate is the share of employees managers rated top whom the AI also rated top; the false positive rate is the share of the rest whom the AI rated top anyway.
-  - **AI − manager score gap**: how many points, on average, the AI scores each group above or below its managers.
-- **Charts**: impact-ratio heatmap, AI vs manager top-rating rates, equalised odds, score gap, and the rating mix (managers vs AI) per group.
-- **Remediation report**, in two forms:
-  - **Rule-based**: findings ranked High, Medium or Low with concrete actions on the rating process, inputs and governance.
-  - **AI-drafted** (optional): an LLM, called through [OpenRouter](https://openrouter.ai), writes a narrative report for HR leadership from the computed metrics.
-  Both download as Markdown, and the metrics download as CSV.
+```
+Browser (public/)                         Python API (api/index.py → webapi.py)            OpenRouter
+─────────────────                         ─────────────────────────────────────            ──────────
+Upload CSV / sample  ── POST /api/audit ─▶ audit.py: prepare data, fairness metrics,
+Settings (groups,                          rule-based recommendations
+ department, top                           ◀─ metrics, chart data, rule-based report,
+ rating, threshold)                           aggregate-only LLM payload
+Charts, tables  ◀────────────────────────
+"Draft report"   ── POST /api/report ──▶ llm_report.py: fixed prompt + payload  ──────▶ chosen free model
+"Ask the model"  ── POST /api/chat ────▶ llm_report.py: chat prompt + payload   ──────▶ chosen free model
+                                          number check on the reply ◀─────────────────── text
+Model picker     ── GET  /api/models ──▶ live list of free models (fallback list if offline)
+```
 
-## AI-drafted report (OpenRouter)
+- **Every number is calculated by `audit.py`.** The model only writes text.
+- **Only group-level figures are sent to the model** (group sizes, rates, ratios, score gaps and the rule-based findings). No employee rows, IDs or names leave the dashboard. The page shows exactly what is sent.
+- **Every number in a model reply is checked** against the figures sent, and any that don't match are flagged for review.
+- No front-end framework or chart library: plain HTML, CSS and JavaScript, with hand-drawn SVG charts. Light and dark mode, and works on a phone.
 
-How it works (`llm_report.py`):
+## What it shows
 
-1. The dashboard calculates every metric itself (`audit.py`). The LLM never does the maths.
-2. Only group-level figures are sent: group sizes, top-rating rates, impact ratios, true/false positive rates, score gaps and the rule-based findings. No employee rows, IDs or names leave the app. The dashboard shows exactly what is sent.
-3. A fixed prompt asks for an executive summary, key findings, likely causes, an actions table (priority, owner, timing) and a monitoring plan, using only the numbers provided.
-4. Every number in the draft is checked against the figures sent; any that don't match are flagged for review.
-5. If no key is set, or the call fails (for example the free daily limit is reached), the rule-based report is still shown.
+- **Overview:** employees audited, AI vs managers' top-rating rates, dimensions with adverse impact, the lowest impact ratio, and an impact-ratio heatmap of every group.
+- **Detail for each dimension:** parity difference, equalised odds difference, top-rating rates (AI vs managers, with the four-fifths line), true and false positive rates, the average AI − manager score gap, the rating-band mix, and a table of every figure.
+- **Remediation report:** an AI-drafted narrative (executive summary, findings, likely causes, actions table with owners and timing, monitoring), a rule-based report that always works, and downloads (.md report, .csv metrics).
+- **Ask the model:** a chat about the results, with suggested questions.
+- **Settings:** compare up to three dimensions, filter to one department, choose what counts as a top rating, adjust the impact-ratio threshold, pick the model, and optionally use your own OpenRouter key.
 
-Setup:
+## Which model and why
 
-1. Create a free account at [openrouter.ai](https://openrouter.ai) and create an API key.
-2. If requests fail with "No endpoints found matching your data policy", allow free models in OpenRouter **Settings → Privacy**.
-3. On Streamlit Community Cloud, open the app's **Settings → Secrets** and add:
+The dashboard calls models through [OpenRouter](https://openrouter.ai), which gives one API for many providers and offers free models. The default is **Google Gemma 4 31B (`google/gemma-4-31b-it:free`)**:
 
-   ```toml
-   OPENROUTER_API_KEY = "sk-or-..."
-   # optional: pin one free model for consistent wording; the default lets OpenRouter pick a free model
-   # OPENROUTER_MODEL = "openrouter/free"
-   ```
+- **A named model, not the free router.** `openrouter/free` picks a different model for each request, so the wording changes and we can't say which model wrote a report. A fixed model makes reports consistent, and the model's name is printed on every draft.
+- **Suited to a fixed structure.** The report prompt asks for five set sections, a table and exact numbers copied from the data. Gemma 4 31B is a recent instruction-tuned model from Google built for this kind of task. Before Review 2, the team should confirm the choice by drafting the same report with two or three models and comparing how many numbers the number check flags.
+- **Free, with a long context.** It costs nothing on OpenRouter's free tier and its 262K-token context is far more than our payload needs (about 5K tokens).
+- **Reliable.** NVIDIA's Nemotron 3 Ultra is also offered, but it had the most rate-limit errors and the lowest availability of the free models when we checked on 7 December 2026.
 
-   For local runs, copy `.streamlit/secrets.toml.example` to `.streamlit/secrets.toml` (it is git-ignored). Never commit a real key: this repository is public.
+Users can switch to any other free model in the dropdown, which is fetched live from OpenRouter because free models come and go. Free models allow about 50 requests a day per account (1,000 a day after buying 10 credits).
 
-Free models are limited to 50 requests a day across the account (1,000 a day after buying at least 10 credits), and the default `openrouter/free` setting may pick a different model each time, so wording varies between drafts.
+The *audited* AI (the tool that suggested the ratings) is simulated in the synthetic dataset: its scores have bias deliberately built in, so we can check that the dashboard finds it.
 
-Out of scope: retraining the AI model.
+## Run locally
+
+Needs Python 3.10+ with pandas and numpy only.
+
+```bash
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+python dev_server.py               # then open http://localhost:8000
+```
+
+For the AI report and chat, set a key first: `export OPENROUTER_API_KEY=sk-or-...` (Windows: `set OPENROUTER_API_KEY=sk-or-...`), or paste your own key in the page under **AI model → Use my own OpenRouter key**.
+
+Or open the repository in GitHub Codespaces: the dev container installs the requirements and starts the dashboard on port 8000.
+
+Tests: `pip install pytest && pytest -q`.
+
+## Deploy on Vercel (free)
+
+1. Sign in at [vercel.com](https://vercel.com) with GitHub and click **Add New → Project**.
+2. Import `kalyanchaitu/alpTest`. Leave the framework preset as **Other** and the build settings empty; `vercel.json` already configures everything.
+3. Under **Environment Variables**, add `OPENROUTER_API_KEY` with your OpenRouter key. Optionally add `OPENROUTER_MODEL` to change the default model.
+4. Click **Deploy**. Every push to the branch redeploys automatically.
+
+Get an OpenRouter key: create a free account at [openrouter.ai](https://openrouter.ai) and create an API key. If requests fail with "No endpoints found matching your data policy", allow free models in OpenRouter **Settings → Privacy**.
+
+**Never commit a real key:** this repository is public. The key lives only in Vercel's environment variables (or your shell, locally).
 
 ## Data format
 
@@ -63,37 +91,34 @@ Bands follow the performance template: 90+ Outstanding, 80–89 Exceeds Expectat
 
 **Do not commit real employee data to this repository.**
 
-## Run locally
-
-```bash
-python -m venv .venv
-source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-streamlit run app.py
-```
-
-Or open the repository in GitHub Codespaces: the dev container installs the requirements and starts the app.
-
-## Deploy on Streamlit Community Cloud
-
-1. Go to [share.streamlit.io](https://share.streamlit.io), sign in with GitHub and click **Create app**.
-2. Pick this repository and the `main` branch, set the main file to `app.py`, and deploy.
-
 ## Project structure
 
 ```
-app.py                              Streamlit UI
-audit.py                            Metrics, recommendations and rule-based report (pandas only, reusable)
-llm_report.py                       AI-drafted report via OpenRouter (aggregate-only payload, number check)
-data/sample_performance_ratings.csv Synthetic sample data
-requirements.txt
-.streamlit/config.toml
-.streamlit/secrets.toml.example     Template for the OpenRouter key (local runs)
-.devcontainer/                      GitHub Codespaces setup
+public/index.html, app.js, style.css   Web dashboard (no build step, no libraries)
+api/index.py                           Vercel entry point: routes /api/* to webapi.py
+webapi.py                              API: audit, report, chat, models, sample
+audit.py                               Metrics, recommendations and rule-based report (pandas only)
+llm_report.py                          Prompts, OpenRouter client and the number check
+dev_server.py                          Local server: same page and API on http://localhost:8000
+data/sample_performance_ratings.csv    Synthetic sample data
+tests/test_webapi.py                   Tests (no network needed)
+vercel.json, requirements.txt          Deployment (only pandas and numpy are installed)
+streamlit_app/                         Earlier Streamlit version, kept as a fallback
+.devcontainer/                         GitHub Codespaces setup
 ```
+
+### Streamlit version (fallback)
+
+The earlier Streamlit dashboard still works and uses the same `audit.py` and `llm_report.py`: run `pip install -r streamlit_app/requirements.txt` and `streamlit run streamlit_app/app.py`. On Streamlit Community Cloud, set the main file to `streamlit_app/app.py` and add `OPENROUTER_API_KEY` under **Settings → Secrets**.
 
 ## Method notes
 
 - The reference group in each dimension is the group with the highest AI top-rating rate.
+- Equalised odds uses the management rating as the benchmark of actual performance: the true positive rate is the share of employees managers rated top whom the AI also rated top; the false positive rate is the share of the rest whom the AI rated top anyway.
 - Groups with fewer than 30 employees are shown but excluded from summary figures, since their ratios are unreliable.
 - The four-fifths rule is a screening heuristic, not a legal test. Treat flagged results as prompts for investigation and review them with HR and legal or compliance colleagues.
+- Out of scope: retraining the AI model.
+
+## Limits of the shared deployment
+
+The API is public, so anyone with the link can use the shared OpenRouter key's daily free requests. That's fine for a course demo; for wider use, add sign-in or rate limiting, or ask users to bring their own key.

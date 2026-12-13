@@ -1,4 +1,4 @@
-streamlit>=1.40
+# Runtime dependencies of the web dashboard API (Vercel installs these). Keep this list short.
+# The Streamlit version has its own list in streamlit_app/requirements.txt.
 pandas>=2.0
 numpy>=1.26
-plotly>=5.20
