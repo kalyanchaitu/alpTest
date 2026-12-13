@@ -481,3 +481,32 @@ table.scorecard th { vertical-align: bottom; }
 .sc-v .dot { align-self: center; }
 .sc-v b { font-weight: 600; }
 .sc-n { font-size: 12px; color: var(--ink-3); margin-top: 3px; white-space: normal; }
+
+/* ---- plain-language overview */
+.kpis.kpis3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.v-line { color: var(--ink-2); margin-top: 8px; max-width: 75ch; }
+.v-line b { color: var(--ink); font-weight: 600; }
+.gcard { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 28px; padding: 18px 4px; }
+.gcard + .gcard { border-top: 1px solid var(--border); }
+.gc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 8px; }
+.gc-head h3 { font-size: 16px; font-weight: 600; margin: 0; }
+.gc-main p { margin: 6px 0; color: var(--ink-2); max-width: 70ch; line-height: 1.5; }
+.gc-main p b { color: var(--ink); font-weight: 600; }
+.gc-main .ev { display: block; font-size: 13px; margin: 8px 0 10px; color: var(--ink-3); }
+.gc-main .ev.real { color: var(--bad); }
+.gbars { align-self: start; background: var(--sunken); border-radius: 10px; padding: 12px 14px; font-size: 12.5px; }
+.gb-h { font-weight: 600; color: var(--ink-2); margin: 8px 0 4px; font-size: 12px; }
+.gb-h:first-child { margin-top: 0; }
+.gb-row { display: grid; grid-template-columns: 70px 1fr 40px; gap: 8px; align-items: center; margin: 3px 0; }
+.gb-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gb-track { height: 8px; border-radius: 99px; background: var(--border); overflow: hidden; }
+.gb-track i { display: block; height: 100%; border-radius: 99px; }
+.gb-v { text-align: right; font-variant-numeric: tabular-nums; }
+.gb-cap { color: var(--ink-3); font-size: 11.5px; margin-top: 8px; }
+.info-i { display: inline-grid; place-items: center; width: 15px; height: 15px; border-radius: 50%; border: 1px solid var(--border-strong); color: var(--ink-3); font-size: 10px; font-weight: 600; font-style: normal; cursor: help; vertical-align: 1px; margin-left: 3px; }
+.info-i:hover, .info-i:focus-visible { color: var(--ink); border-color: var(--ink-3); outline: none; }
+.ask-wrap { margin-top: 8px; }
+.ask-title { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+@media (max-width: 860px) { .kpis.kpis3 { grid-template-columns: 1fr; } .gcard { grid-template-columns: 1fr; gap: 12px; } }
+.verdict h2 + .v-line { margin-top: 14px; }
+.ask-wrap .suggest { margin-top: 12px; }

@@ -63,9 +63,9 @@ function skeleton() {
   $("#view-overview").hidden = false;
   $("#verdict").innerHTML = `<div class="sk" style="width:150px;height:26px;border-radius:99px"></div><div class="sk" style="width:70%;height:34px;margin-top:16px"></div><div class="sk" style="width:45%;height:16px;margin-top:12px"></div>`;
   $("#suggest").innerHTML = "";
-  $("#kpis").innerHTML = Array(4).fill(`<div class="kpi"><div class="sk" style="width:60%;height:14px"></div><div class="sk" style="width:45%;height:30px;margin-top:12px"></div><div class="sk" style="width:100%;height:6px;margin-top:22px"></div></div>`).join("");
-  $("#flagged").innerHTML = Array(3).fill(`<div class="sk" style="height:44px;margin:10px 0"></div>`).join("");
-  $("#matrix").innerHTML = `<div class="sk" style="height:140px"></div>`;
+  $("#kpis").innerHTML = Array(3).fill(`<div class="kpi"><div class="sk" style="width:60%;height:14px"></div><div class="sk" style="width:45%;height:30px;margin-top:12px"></div><div class="sk" style="width:100%;height:6px;margin-top:22px"></div></div>`).join("");
+  $("#gcards").innerHTML = Array(2).fill(`<div class="sk" style="height:110px;margin:12px 0"></div>`).join("");
+  $("#scorecard").innerHTML = `<div class="sk" style="height:140px"></div>`;
   $("#top-title").textContent = "Loading…";
 }
 
@@ -167,55 +167,100 @@ function questions() {
   ];
 }
 
+/* One-line explanations, shown when pointing at the (i) next to a metric. */
+const HELP = {
+  impact: "How often the AI recommends a group for a top rating, divided by the rate for the group it recommends most often. Below 0.80 fails the four-fifths rule.",
+  parity: "The gap, in percentage points, between the groups the AI recommends most and least often for a top rating.",
+  odds: "Among employees the reference rating rates as top performers (and among the rest), how much the AI's hit rate differs between groups. A big gap means the AI misses strong performers in some groups.",
+  mix: "Compare the mix of rating bands, from Outstanding to Unsatisfactory, for each group in the AI recommendation and in the reference rating.",
+  score: "Each employee gets a score from 0 to 100 on the appraisal scale; 80 or more is a top rating. This compares the AI's recommended score with the reference score.",
+};
+const info = (k) => `<span class="info-i" tabindex="0" role="img" aria-label="${esc(HELP[k])}" data-tip="${esc(HELP[k])}">i</span>`;
+function pv(g) { return g.p_value < 0.001 ? "p < 0.001" : `p = ${g.p_value.toFixed(g.p_value < 0.01 ? 3 : 2)}`; }
+
 function renderOverview() {
   const d = state.data, o = d.overall, list = issues(), bad = list.filter((x) => x.level === "bad"), warn = list.filter((x) => x.level === "warn");
   const dims = joinAnd(d.dims.map((r) => label(r.dim).toLowerCase()));
-  let cls, lab, title;
-  const real = bad.filter((x) => x.g.significant);
+  const real = bad.filter((x) => x.g.significant), chance = bad.filter((x) => !x.g.significant);
+  const name = (x, cap = false) => who(x.r.dim, x.g.group, cap);
+  let cls, lab, title, sure = "", first = "";
   if (real.length) {
     cls = "bad"; lab = "Possible bias found";
-    const names = [...new Map(real.map((x) => [x.r.dim + x.g.group, who(x.r.dim, x.g.group, false)])).values()];
-    title = `The AI recommends fewer top ratings for ${joinAnd(names)} than for other employees.`;
+    title = `The AI recommends fewer top ratings for ${joinAnd([...new Set(real.map((x) => name(x)))])} than for other employees.`;
+    sure = `The gap${real.length > 1 ? "s are" : " is"} unlikely to be chance${chance.length ? `; for ${joinAnd(chance.map((x) => name(x)))} it could be` : ""}${warn.length ? `. ${joinAnd(warn.map((x) => name(x, true)))} are close to the line` : ""}.`;
+    first = `Before ratings are final, hold the AI recommendations for ${joinAnd([...new Set(real.map((x) => name(x)))])} for a calibration review.`;
   } else if (bad.length) {
     cls = "warn"; lab = "Possible gap, could be chance";
-    title = `${joinAnd(bad.map((x) => who(x.r.dim, x.g.group)))} ${bad.length > 1 ? "fall" : "falls"} below the four-fifths line, but the gap could be chance at this group size.`;
-  } else if (warn.length) { cls = "warn"; lab = "Monitor"; title = `No group fails the four-fifths test, but ${warn.length === 1 ? "one group is" : warn.length + " groups are"} close to the line.`; }
-  else { cls = "ok"; lab = "No bias found"; title = "The AI recommends top ratings for every group at a similar rate."; }
+    title = `The AI recommends fewer top ratings for ${joinAnd(bad.map((x) => name(x)))}, but the gap could be chance at this group size.`;
+    first = "Don't act on this alone: add the next cycle's data and re-run, and spot-check these ratings meanwhile.";
+  } else if (warn.length) {
+    cls = "warn"; lab = "Monitor"; title = `No group fails the four-fifths rule, but ${joinAnd(warn.map((x) => name(x)))} are close to the line.`;
+    first = "Track these groups in each rating cycle.";
+  } else { cls = "ok"; lab = "No bias found"; title = "The AI recommends top ratings for every group at a similar rate."; }
   $("#verdict").innerHTML = `<span class="pill ${cls}"><span class="dot ${cls}"></span>${lab}</span><h2>${esc(title)}</h2>
+    ${sure ? `<p class="v-line"><b>How sure:</b> ${esc(sure)}</p>` : ""}${first ? `<p class="v-line"><b>What to do first:</b> ${esc(first)}</p>` : ""}
     <p class="scope">${d.employees.toLocaleString()} employees in ${esc(datasetName().toLowerCase() === "sample dataset" ? "the sample dataset" : datasetName())}, compared by ${esc(dims)}${d.settings.dept !== "All" ? ` in ${esc(d.settings.dept)}` : ""}. Top rating means ${esc(d.settings.top.toLowerCase())}. <button type="button" id="scope-edit">Change</button></p>
     ${bad.length ? `<p class="caveat">A screening signal to investigate, not proof of discrimination.</p>` : ""}`;
   $("#scope-edit").onclick = openSettings;
   $("#suggest").innerHTML = questions().slice(0, 3).map((q) => `<button type="button">${esc(q)}</button>`).join("");
 
-  const groups = d.dims.flatMap((r) => r.groups.map((g) => g.status));
-  const thrPos = Math.min(100, d.settings.thr * 100), worstPos = Math.min(100, o.worst_di * 100);
+  const groups = d.dims.flatMap((r) => visible(r).map((g) => g.status));
   const tiles = [
-    { l: "Employees audited", v: d.employees.toLocaleString(), n: `${o.dimensions} dimension${o.dimensions > 1 ? "s" : ""}, ${groups.length} groups`,
-      viz: `<div class="tags">${d.dims.map((r) => `<span>${esc(label(r.dim))}</span>`).join("")}</div>` },
-    { l: "Groups flagged", v: `${bad.length}<span class="muted" style="font-size:18px"> / ${groups.length}</span>`, n: warn.length ? `${warn.length} more to monitor` : "None close to the line",
-      viz: `<div class="pips" aria-hidden="true">${groups.slice().sort((a, b) => "bad warn ok small".indexOf(a) - "bad warn ok small".indexOf(b)).map((s) => `<i class="${s}"></i>`).join("")}</div>` },
-    { l: "Lowest impact ratio", v: r2(o.worst_di), n: `${esc(o.worst_group)}, ${esc(o.worst_dim.toLowerCase())}`,
-      viz: `<div class="meter" aria-hidden="true"><i style="width:${worstPos}%;background:var(${o.worst_di < d.settings.thr ? "--dot-bad" : o.worst_di < 0.9 ? "--dot-warn" : "--dot-ok"})"></i><b style="left:${thrPos}%"></b></div><div class="meter-cap"><span>0</span><span>threshold ${d.settings.thr.toFixed(2)}</span><span>1.0</span></div>` },
+    { l: "Employees audited", v: d.employees.toLocaleString(), n: `Compared by ${esc(dims)}` },
+    { l: "Groups to look at", v: `${list.length}<span class="muted" style="font-size:18px"> of ${groups.length}</span>`,
+      n: `${bad.length} below the four-fifths line${warn.length ? `, ${warn.length} close to it` : ""}`,
+      viz: `<div class="pips" aria-hidden="true">${groups.slice().sort((a, b) => "bad warn ok small".indexOf(a) - "bad warn ok small".indexOf(b)).map((x) => `<i class="${x}"></i>`).join("")}</div>` },
     d.has_truth
-      ? { l: "Top ratings: AI vs reference", v: pct(o.ai_top_rate, 1), n: `Reference rating ${pct(o.mgmt_top_rate, 1)}`,
+      ? { l: "Top-rating share: AI vs reference", v: pct(o.ai_top_rate, 1), n: `AI recommends a top rating for ${pct(o.ai_top_rate, 1)} of employees; the reference rating gives one to ${pct(o.mgmt_top_rate, 1)}`,
           viz: `<div class="duo" aria-hidden="true"><span>AI</span><span class="track"><i style="width:${o.ai_top_rate * 100}%;background:var(--ai)"></i></span><span>Reference</span><span class="track"><i style="width:${o.mgmt_top_rate * 100}%;background:var(--mgr)"></i></span></div>` }
-      : { l: "Top ratings recommended by AI", v: pct(o.ai_top_rate, 1), n: "No reference rating in file", viz: "" },
+      : { l: "Top-rating share: AI", v: pct(o.ai_top_rate, 1), n: "AI recommends a top rating for this share of employees. No reference rating in the file." },
   ];
-  $("#kpis").innerHTML = tiles.map((t) => `<div class="kpi"><div class="k-label">${t.l}</div><div class="k-value">${t.v}</div><div class="k-note">${t.n}</div><div class="k-viz">${t.viz}</div></div>`).join("");
+  $("#kpis").innerHTML = tiles.map((t) => `<div class="kpi"><div class="k-label">${t.l}</div><div class="k-value">${t.v}</div><div class="k-note">${t.n}</div>${t.viz ? `<div class="k-viz">${t.viz}</div>` : ""}</div>`).join("");
 
-  renderScorecard();
   $("#flag-count").textContent = list.length ? `${list.length} group${list.length > 1 ? "s" : ""}` : "";
-  $("#flagged").innerHTML = list.length ? `<div class="flist">${list.map((it) => {
-      const less = Math.round((1 - it.g.impact_ratio) * 100), s = source(it);
-      return `<div class="frow">
-        <div><span class="badge ${it.level}"><span class="dot ${it.level}"></span>${it.level === "bad" ? "Potential adverse impact" : "Monitor"}</span><div class="ev ${it.g.significant ? "real" : ""}">${esc(evidenceText(it.g))}</div></div>
-        <div><div class="f-group">${esc(it.g.group)}</div><div class="f-dim">${esc(label(it.r.dim))}, ${it.g.n} people</div></div>
-        <div class="f-text"><b>${less}% fewer top-rating recommendations</b> than ${esc(who(it.r.dim, it.ref.group, false))}${d.has_scores && it.g.score_gap <= -1 ? `; the AI scores them ${Math.abs(it.g.score_gap).toFixed(1)} points below the reference` : ""}.<div class="f-src">Gap source: ${s.text}</div></div>
-        <div class="bars2">${miniBars(it)}</div>
-        <button type="button" class="link-btn" data-dim="${it.di}">Analyse</button></div>`;
-    }).join("")}</div>` : `<p class="empty-row"><span class="dot ok"></span>No group is below or close to the threshold.</p>`;
-  $$("#flagged [data-dim]").forEach((b) => b.onclick = () => { state.activeDim = +b.dataset.dim; renderTabs(); renderGroups(); go("groups"); });
+  $("#gcards").innerHTML = list.length ? list.map(groupCard).join("") : `<p class="empty-row"><span class="dot ok"></span>No group is below or close to the four-fifths line.</p>`;
+  $$("#gcards [data-dim]").forEach((b) => b.onclick = () => { state.activeDim = +b.dataset.dim; renderTabs(); renderGroups(); go("groups"); });
+  renderScorecard();
+}
 
+/* A plain-language card for one group: what the AI does, whether the reference rating agrees, how sure we are. */
+function groupCard(it) {
+  const d = state.data, { r, g, ref } = it, s = source(it);
+  const them = who(r.dim, g.group, false), others = who(r.dim, ref.group, false);
+  const lines = [`The AI recommends a top rating for <b>${pct(g.selection_rate)}</b> of ${esc(them)}, against <b>${pct(ref.selection_rate)}</b> of ${esc(others)}.`];
+  if (d.has_truth && g.mgmt_rate != null) {
+    lines.push(s.key === "ai"
+      ? `The reference rating rates the two groups about the same (${pct(g.mgmt_rate)} vs ${pct(ref.mgmt_rate)}), so the gap comes from the AI.`
+      : `The reference rating also rates them lower (${pct(g.mgmt_rate)} vs ${pct(ref.mgmt_rate)}), so part of the gap may reflect real performance, or bias in the reference rating. Check both.`);
+  }
+  if (d.has_scores && g.score_gap != null && g.score_gap <= -1)
+    lines.push(`On the 0–100 appraisal score ${info("score")}, the AI gives them <b>${Math.abs(g.score_gap).toFixed(1)} points less</b> than the reference rating does, on average.`);
+  if (r.flags && r.flags.equalised_odds && g.tpr != null) {
+    const pool = visible(r).filter((x) => x.n >= d.options.min_n && x.tpr != null);
+    const lo = pool.reduce((a, b) => (b.tpr < a.tpr ? b : a), pool[0]), hi = pool.reduce((a, b) => (b.tpr > a.tpr ? b : a), pool[0]);
+    if (lo && lo.group === g.group && hi && hi.group !== g.group)
+      lines.push(`Among strong performers (top in the reference rating), the AI recommends <b>${pct(g.tpr)}</b> of ${esc(them)} for a top rating, against <b>${pct(hi.tpr)}</b> of ${esc(who(r.dim, hi.group, false))}: it misses their strong performers more often.`);
+  }
+  const ev = g.p_value == null ? "" : g.significant
+    ? `<span class="ev real">Likely real: a gap this size is very unlikely to be chance (${pv(g)}).</span>`
+    : `<span class="ev">Could be chance (${pv(g)}): watch it, but don't act on this alone.</span>`;
+  const bar = (v, c) => `<span class="gb-track"><i style="width:${Math.max(1, (v || 0) * 100)}%;background:var(${c})"></i></span><span class="gb-v">${pct(v)}</span>`;
+  const bars = `<div class="gbars"><div class="gb-h">AI recommendation</div>
+      <div class="gb-row"><span class="gb-l">${esc(g.group)}</span>${bar(g.selection_rate, "--ai")}</div>
+      <div class="gb-row"><span class="gb-l muted">${esc(ref.group)}</span>${bar(ref.selection_rate, "--ref")}</div>
+      ${d.has_truth ? `<div class="gb-h">Reference rating</div>
+      <div class="gb-row"><span class="gb-l">${esc(g.group)}</span>${bar(g.mgmt_rate, "--mgr")}</div>
+      <div class="gb-row"><span class="gb-l muted">${esc(ref.group)}</span>${bar(ref.mgmt_rate, "--ref")}</div>` : ""}
+      <div class="gb-cap">Share given a top rating</div></div>`;
+  return `<div class="gcard"><div class="gc-main">
+      <div class="gc-head"><span class="badge ${it.level}"><span class="dot ${it.level}"></span>${it.level === "bad" ? "Below the four-fifths line" : "Close to the line"}</span>
+        <h3>${esc(who(r.dim, g.group))}</h3><span class="muted small">${esc(label(r.dim))} · ${g.n} people</span></div>
+      ${lines.map((x) => `<p>${x}</p>`).join("")}${ev}
+      <button type="button" class="link-btn" data-dim="${it.di}">See the charts for ${esc(label(r.dim).toLowerCase())}</button></div>${bars}</div>`;
+}
+
+function renderMatrix() {
+  const d = state.data;
   $("#matrix").innerHTML = `<div class="matrix">${d.dims.map((r) => `<div class="mrow"><div class="mdim">${esc(label(r.dim))}</div><div class="mcells">${r.groups.map((g) => `
       <div class="mcell ${g.status}${g.suppressed ? " hidden" : ""}" ${g.suppressed ? "" : `data-tip="${esc(tipGroup(r, g))}"`}>
         <div class="mg"><span>${esc(g.group)}${g.group === r.reference ? " (comparison)" : ""}</span><span class="dot ${g.status}"></span></div>
@@ -242,10 +287,10 @@ function renderScorecard() {
       <td>${d.has_bands ? `<button type="button" class="link-btn" data-mix="${i}">View rating mix</button><div class="sc-n">Visual review</div>` : `<span class="muted">Needs rating bands</span>`}</td></tr>`;
   }).join("");
   $("#scorecard").innerHTML = `<div class="table-wrap"><table class="data scorecard"><thead><tr><th>Dimension</th>
-      <th>Impact ratio <span class="th-sub">lowest · flag &lt; ${t.impact_ratio.toFixed(2)}</span></th>
-      <th>Parity difference <span class="th-sub">flag &gt; ${pp(t.parity)} pts</span></th>
-      <th>Equalised odds difference <span class="th-sub">flag &gt; ${pp(t.equalised_odds)} pts</span></th>
-      <th>Distribution check <span class="th-sub">rating bands</span></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+      <th>Impact ratio ${info("impact")}<span class="th-sub">lowest · flag &lt; ${t.impact_ratio.toFixed(2)}</span></th>
+      <th>Parity difference ${info("parity")}<span class="th-sub">flag &gt; ${pp(t.parity)} pts</span></th>
+      <th>Equalised odds difference ${info("odds")}<span class="th-sub">flag &gt; ${pp(t.equalised_odds)} pts</span></th>
+      <th>Distribution check ${info("mix")}<span class="th-sub">rating bands</span></th></tr></thead><tbody>${rows}</tbody></table></div>`;
   const open = (i, mix) => { state.activeDim = i; renderTabs(); renderGroups(); go("groups"); if (mix) setTimeout(() => $("#p-mix").scrollIntoView({ behavior: "smooth", block: "start" }), 60); };
   $$("#scorecard tr[data-dim]").forEach((tr) => {
     tr.onclick = (e) => { if (!e.target.closest("[data-mix]")) open(+tr.dataset.dim); };
@@ -253,21 +298,6 @@ function renderScorecard() {
   });
   $$("#scorecard [data-mix]").forEach((b) => b.onclick = () => open(+b.dataset.mix, true));
 }
-function miniBars(it) {
-  const d = state.data, { g, ref } = it, W = 200, bh = 7, gap = 6;
-  const rows = [["selection_rate", "--ai", "AI"]];
-  if (d.has_truth) rows.push(["mgmt_rate", "--mgr", "Reference"]);
-  const max = Math.max(...rows.flatMap(([k]) => [g[k], ref[k]]), 0.01) * 1.22, sx = (v) => ((W - 40) * v) / max;
-  let s = "", y = 1;
-  rows.forEach(([k, c, name]) => {
-    const tip = esc(`<b>${name}</b><br>${g.group}: ${pct(g[k], 1)}<br>${ref.group}: ${pct(ref[k], 1)}`);
-    s += `<rect x="0" y="${y}" width="${Math.max(2, sx(g[k]))}" height="${bh}" rx="4" style="fill:var(${c})" data-tip="${tip}"/><text x="${sx(g[k]) + 5}" y="${y + bh / 2}" dominant-baseline="middle" class="ink">${pct(g[k])}</text>`;
-    s += `<rect x="0" y="${y + bh + gap}" width="${Math.max(2, sx(ref[k]))}" height="${bh}" rx="4" style="fill:var(--ref)" data-tip="${tip}"/><text x="${sx(ref[k]) + 5}" y="${y + bh + gap + bh / 2}" dominant-baseline="middle">${pct(ref[k])}</text>`;
-    y += 2 * bh + gap + 12;
-  });
-  return `<svg viewBox="0 0 ${W} ${y - 11}" role="img" aria-label="${esc(g.group)} vs ${esc(ref.group)}: AI ${pct(g.selection_rate)} vs ${pct(ref.selection_rate)}">${s}</svg>`;
-}
-
 function renderTabs() {
   $("#dim-tabs").innerHTML = state.data.dims.map((r, i) => `<button role="tab" aria-selected="${i === state.activeDim}" data-i="${i}">
     ${r.status === "bad" || r.status === "warn" ? `<span class="dot ${r.status}"></span>` : ""}${esc(label(r.dim))}</button>`).join("");
@@ -297,6 +327,7 @@ function renderGroups() {
   $("#p-gap").innerHTML = `<div class="chart">${chartGap(r, 470)}</div>`;
   $("#p-mix").innerHTML = `<div class="chart">${chartMix(r, 1000)}</div>`;
   $("#dim-table").innerHTML = `<div class="table-wrap">${tableDim(r)}</div>`;
+  renderMatrix();
 }
 
 /* ---- charts (hand-drawn SVG, no libraries) */

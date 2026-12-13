@@ -63,8 +63,8 @@ The assistant uses the same library for policy questions ("Can employees appeal 
 
 ## What it shows
 
-- **Overview:** a fairness-metrics scorecard (impact ratio, parity difference, equalised odds and the distribution check for every dimension, each marked against its threshold: < 0.80, > 10 points, > 10 points, visual review), employees audited, top-rating rates for the AI recommendation vs the reference rating, dimensions with adverse impact, the lowest impact ratio, and an impact-ratio heatmap of every group.
-- **Detail for each dimension:** parity difference, equalised odds difference, top-rating rates (AI recommendation vs reference rating, with the four-fifths line), true and false positive rates, the average AI − reference score gap, the rating-band mix, and a table of every figure.
+- **Overview:** a plain-language verdict (what the AI does, how sure we are, what to do first); a card for each group to look at, in sentences with a small AI-vs-reference chart; and a scorecard of all four fairness metrics per dimension against their thresholds (impact ratio < 0.80, parity > 10 points, equalised odds > 10 points, distribution check by visual review), with a one-line explanation of each metric.
+- **Group analysis (detail for each dimension):** the impact ratio for every group, parity difference, equalised odds difference, top-rating rates (AI recommendation vs reference rating, with the four-fifths line), true and false positive rates, the average AI − reference score gap, the rating-band mix, and a table of every figure.
 - **Remediation report:** an AI-drafted narrative (executive summary, findings, likely causes, actions table with owners and timing, monitoring), a rule-based report that always works, and downloads (.md report, .csv metrics).
 - **Ask the model:** a chat about the results, with suggested questions.
 - **Settings:** compare up to three dimensions, filter to one department, choose what counts as a top rating, adjust the impact-ratio threshold, pick the model, and optionally use your own OpenRouter key.
