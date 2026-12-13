@@ -680,3 +680,4 @@ ul.success .badge { flex: none; min-width: 62px; text-align: center; }
 .nav-item .kbd { margin-left: auto; font: 500 11px/1 inherit; color: var(--ink-3); border: 1px solid var(--border); border-radius: 5px; padding: 3px 5px; background: var(--bg); }
 .brand-sub { font-size: 12px; }
 @media (max-width: 860px) { .nav-item .kbd { display: none; } }
+details.more > .card + .card { margin-top: 14px; }

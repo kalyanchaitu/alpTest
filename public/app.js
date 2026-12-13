@@ -272,6 +272,7 @@ function renderSuccess() {
 }
 
 function renderMatrix() {
+  if (!$("#matrix")) return;
   const d = state.data;
   $("#matrix").innerHTML = `<div class="matrix">${d.dims.map((r) => `<div class="mrow"><div class="mdim">${esc(label(r.dim))}</div><div class="mcells">${r.groups.map((g) => `
       <div class="mcell ${g.status}${g.suppressed ? " hidden" : ""}" ${g.suppressed ? "" : `data-tip="${esc(tipGroup(r, g))}"`}>
@@ -282,6 +283,7 @@ function renderMatrix() {
 
 /* All four charter metrics per dimension, each marked against its threshold. */
 function renderScorecard() {
+  if (!$("#scorecard")) return;
   const d = state.data, t = d.options.thresholds, pp = (x) => (x * 100).toFixed(0);
   const cell = (cls, value, sub, note) => `<div class="sc-v"><span class="dot ${cls}"></span><b>${value}</b>${sub ? `<span class="muted"> ${esc(sub)}</span>` : ""}</div><div class="sc-n">${note}</div>`;
   const rows = d.dims.map((r, i) => {
@@ -334,17 +336,16 @@ function renderGroups() {
     { l: "Statistical parity difference", v: ptsV(r.dpd), cls: r.flags.parity ? "bad" : "ok",
       n: `<span class="dot ${r.flags.parity ? "bad" : "ok"}"></span> Gap in top-rating rates. Threshold ${pp(t.parity)} points` },
     { l: "Disparate impact ratio", v: r2(r.worst_di), cls: r.status === "bad" ? "bad" : r.status === "warn" ? "warn" : "ok",
-      n: `<span class="dot ${r.status}"></span> ${esc(r.worst_group)}: ${irNote}. Four-fifths threshold ${t.impact_ratio.toFixed(2)}` },
+      n: `<span class="dot ${r.status}"></span> ${esc(gname(r.worst_group))}: ${irNote}. Four-fifths threshold ${t.impact_ratio.toFixed(2)}` },
     { l: "Equalized odds difference", v: d.has_truth ? ptsV(r.eod) : "—", cls: !d.has_truth ? "" : r.flags.equalised_odds ? "bad" : "ok",
       n: !d.has_truth ? "Needs a reference rating"
         : `<span class="dot ${r.flags.equalised_odds ? "bad" : "ok"}"></span> Largest gap in true or false positive rate. Threshold ${pp(t.equalised_odds)} points` },
-    { l: "Mean score difference (lowest)", v: lo ? pts(lo.score_gap) : "—", n: lo ? `${esc(lo.group)}: AI minus reference, 0–100 score` : "Needs both scores" },
+    { l: "Mean score difference (lowest)", v: lo ? pts(lo.score_gap) : "—", n: lo ? `${esc(gname(lo))}: AI minus reference, 0–100 score` : "Needs both scores" },
   ];
   $("#dim-metrics").innerHTML = tiles.map((t) => `<div class="kpi"><div class="k-label">${t.l}</div><div class="k-value${t.cls ? " " + t.cls : ""}">${t.v}</div><div class="k-note">${t.n}</div></div>`).join("");
   $("#p-scores").innerHTML = `<div class="chart">${chartScores(r, 1000)}</div>`;
   $("#top-select").innerHTML = d.options.top_options.map((o) => `<option ${o === d.settings.top ? "selected" : ""}>${esc(o)}</option>`).join("");
-  $("#p-odds").innerHTML = `<div class="chart">${chartOdds(r, 470)}</div>`;
-  $("#p-gap").innerHTML = `<div class="chart">${chartGap(r, 470)}</div>`;
+  $("#p-odds").innerHTML = `<div class="chart">${chartOdds(r, 1000)}</div>`;
   $("#p-mix").innerHTML = `<div class="chart">${chartMix(r, 1000)}</div>`;
   $("#dim-table").innerHTML = `<div class="table-wrap">${tableDim(r)}</div>`;
   renderMatrix();
@@ -363,16 +364,18 @@ function barPathLeft(x, y, w, h, r = 4) {
   const rr = Math.min(r, w, h / 2);
   return `M${x + w},${y}h-${w - rr}a${rr},${rr} 0 0 0 -${rr},${rr}v${h - 2 * rr}a${rr},${rr} 0 0 0 ${rr},${rr}h${w - rr}z`;
 }
-function rowLabel(g, y, LAB) {
-  return `<text x="${LAB - 12}" y="${y}" text-anchor="end" class="ink" dominant-baseline="middle">${esc(g.group)}${g.status === "small" ? " *" : ""}</text>
-          <text x="${LAB - 12}" y="${y + 15}" text-anchor="end" dominant-baseline="middle">${g.n} people</text>`;
+function curDim() { const d = state.data; return d && d.dims[state.activeDim] ? d.dims[state.activeDim].dim : ""; }
+function gname(g) { return shortName(curDim(), typeof g === "string" ? g : g.group); }
+function rowLabel(g, y, LAB, people = false) {
+  return `<text x="${LAB - 12}" y="${people ? y : y + 7}" text-anchor="end" class="ink" dominant-baseline="middle">${esc(gname(g))}${g.status === "small" ? " *" : ""}</text>
+          ${people ? `<text x="${LAB - 12}" y="${y + 15}" text-anchor="end" dominant-baseline="middle">${g.n} people</text>` : ""}`;
 }
 const key = (items) => `<div class="key">${items.map(([v, t]) => `<span><span class="sw" style="background:var(${v})"></span>${t}</span>`).join("")}</div>`;
 function tipGroup(r, g) {
   const d = state.data;
-  let t = `<b>${esc(g.group)}</b>, ${g.n} people<br>AI recommends a top rating for ${pct(g.selection_rate, 1)}`;
+  let t = `<b>${esc(gname(g))}</b>, ${g.n} people<br>AI recommends a top rating for ${pct(g.selection_rate, 1)}`;
   if (d.has_truth) t += `<br>Reference rating: top for ${pct(g.mgmt_rate, 1)}`;
-  t += `<br>Disparate impact ratio ${r2(g.impact_ratio)} vs ${esc(r.reference)}`;
+  t += `<br>Disparate impact ratio ${r2(g.impact_ratio)} vs ${esc(gname(r.reference))}`;
   if (g.p_value != null) t += `<br>${esc(evidenceText(g))}`;
   if (d.has_scores) t += `<br>AI score vs reference ${pts(g.score_gap)}`;
   return t;
@@ -387,7 +390,7 @@ function chartRates(r, W, big) {
   let s = ticks(max).map((t) => `<line class="grid" x1="${sx(t)}" x2="${sx(t)}" y1="${top - 6}" y2="${H - 22}"/><text x="${sx(t)}" y="${H - 6}" text-anchor="middle">${Math.round(t * 100)}%</text>`).join("");
   g.forEach((x, i) => {
     const y0 = top + i * rowH + 4, tip = esc(tipGroup(r, x));
-    s += rowLabel(x, y0 + (truth ? bh - 2 : bh / 2 - 4), LAB);
+    s += rowLabel(x, y0 + (truth ? bh - 2 : bh / 2 - 4), LAB, true);
     s += `<rect class="hit" x="${LAB}" y="${y0 - 4}" width="${pw + PADR}" height="${rowH - 10}" data-tip="${tip}"/>`;
     s += `<path d="${barPath(LAB, y0, sx(x.selection_rate) - LAB, bh)}" style="fill:var(--ai)" data-tip="${tip}"/>`;
     s += `<text x="${sx(x.selection_rate) + 6}" y="${y0 + bh / 2}" dominant-baseline="middle" class="ink">${pct(x.selection_rate)}</text>`;
@@ -399,7 +402,7 @@ function chartRates(r, W, big) {
   });
   s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 6}" y2="${H - 22}"/>`;
   s += `<line class="ref" x1="${sx(line)}" x2="${sx(line)}" y1="${top - 10}" y2="${H - 22}"/>
-        <text x="${sx(line)}" y="${top - 16}" text-anchor="middle" class="ink">Fairness line: ${Math.round(d.settings.thr * 100)}% of ${esc(r.reference)} (${pct(line)})</text>`;
+        <text x="${sx(line)}" y="${top - 16}" text-anchor="middle" class="ink">Fairness line: ${Math.round(d.settings.thr * 100)}% of ${esc(gname(r.reference))} (${pct(line)})</text>`;
   return `${truth ? key([["--ai", "AI recommendation"], ["--mgr", "Reference rating"]]) : ""}
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Share of each group recommended for a top rating by the AI${truth ? " and rated top in the reference rating" : ""}">${s}</svg>`;
 }
@@ -418,8 +421,7 @@ function chartScores(r, W) {
     s += `<path d="${barPath(LAB, y1, sx(x.mgmt_avg) - LAB, bh)}" style="fill:var(--mgr)" data-tip="${tip}"/><text x="${sx(x.mgmt_avg) + 6}" y="${y1 + bh / 2}" dominant-baseline="middle">${x.mgmt_avg.toFixed(1)}</text>`;
   });
   s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 4}" y2="${H - 22}"/>`;
-  return `<div class="card-head"><div><h2>AI recommendation vs reference rating</h2><p class="card-sub">Average score out of 100 for each group. A shorter blue bar than orange means the AI scores the group lower than the reference does.</p></div></div>
-    ${key([["--ai", "AI recommendation"], ["--mgr", "Reference rating"]])}
+  return `<div class="card-head"><div><h2>AI recommendation vs reference rating</h2><p class="card-sub">Average score out of 100 for each group, same colours as above. A shorter blue bar than orange means the AI scores the group lower than the reference does.</p></div></div>
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Average AI recommendation and reference scores by group">${s}</svg>`;
 }
 
@@ -487,7 +489,7 @@ function chartMix(r, W) {
 
 function tableDim(r) {
   const d = state.data;
-  const cols = [["Group", (x) => esc(x.group) + (x.group === r.reference ? " <span class='muted'>(comparison group)</span>" : ""), ""],
+  const cols = [["Group", (x) => esc(gname(x)) + (x.group === r.reference ? " <span class='muted'>(comparison group)</span>" : ""), ""],
     ["People", (x) => x.n, "num"]];
   const avg = (v) => (v == null ? "—" : v.toFixed(1));
   if (d.has_scores) cols.push(["AI avg.", (x) => avg(x.ai_avg), "num"], ["Reference avg.", (x) => avg(x.mgmt_avg), "num"]);
