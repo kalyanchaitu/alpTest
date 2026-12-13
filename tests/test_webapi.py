@@ -213,3 +213,16 @@ def test_slow_model_hits_deadline(monkeypatch):
     except llm_report.LLMError as e:
         assert "did not finish within 1 seconds" in str(e)
     assert time.time() - start < 2
+
+
+def test_truncated_answer_is_flagged(monkeypatch):
+    import io, json as _j
+    import llm_report
+
+    class R(io.BytesIO):
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+    body = {"model": "m", "choices": [{"finish_reason": "length", "message": {"content": "Half a sent"}}]}
+    monkeypatch.setattr(llm_report.urllib.request, "urlopen", lambda *a, **k: R(_j.dumps(body).encode()))
+    text, _ = llm_report.call_openrouter([{"role": "user", "content": "hi"}], "k")
+    assert text.startswith("Half a sent") and "Cut off" in text

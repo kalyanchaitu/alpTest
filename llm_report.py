@@ -33,7 +33,7 @@ from audit import MIN_N, STATUS_TEXT, label
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_MODEL = "google/gemma-4-31b-it:free"
 TIMEOUT_S = 90
-MAX_TOKENS = 4000   # includes hidden reasoning on "thinking" models; the report itself is ~1,200
+MAX_TOKENS = 8000   # includes hidden reasoning on "thinking" models; the report itself is ~1,200
 
 SYSTEM_PROMPT = """You are an HR analytics and AI-fairness specialist writing an audit report for HR leadership \
 of a manufacturing company. The company uses an AI tool that suggests annual performance ratings. \
@@ -214,6 +214,9 @@ def call_openrouter(messages: list[dict], api_key: str, model: str = DEFAULT_MOD
         if (data.get("choices") or [{}])[0].get("finish_reason") == "length":
             raise LLMError("The model used up its token budget before writing the answer. Try again, or pick another model.")
         raise LLMError("The model returned an empty answer. Try again, or pick another model.")
+    if (data.get("choices") or [{}])[0].get("finish_reason") == "length":
+        text = text.rstrip() + ("\n\n> **Cut off:** the model stopped before finishing this answer. "
+                                "Generate again, or pick another model in Settings.")
     return text.strip(), data.get("model", model)
 
 
