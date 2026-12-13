@@ -14,13 +14,10 @@ const BAND_VARS = { "Outstanding": "--b-out", "Exceeds Expectations": "--b-exc",
   "Needs Improvement": "--b-ni", "Unsatisfactory": "--b-uns" };
 const BAND_SHORT = { "Outstanding": "Outstanding", "Exceeds Expectations": "Exceeds", "Meets Expectations": "Meets",
   "Needs Improvement": "Needs improvement", "Unsatisfactory": "Unsatisfactory" };
-const ICON = {
-  bad: `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 1.5 15 14H1z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 6v3.5M8 11.5v.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
-  warn: `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 4.5V9M8 11v.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>`,
-  ok: `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m5 8.2 2 2 4-4.2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
-};
+const TITLES = { overview: "Overview", groups: "Group analysis", report: "Remediation report" };
+const SPARK = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 2.5l1.6 4.1 4.1 1.6-4.1 1.6L10 14l-1.6-4.2-4.1-1.6 4.1-1.6zM15.5 13l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>`;
 
-const state = { loaded: false, csv: null, name: null, dims: null, top: "Exceeds or Outstanding", thr: 0.8, dept: "All",
+const state = { loaded: false, loading: false, csv: null, name: null, dims: null, top: "Exceeds or Outstanding", thr: 0.8, dept: "All",
   data: null, view: "overview", activeDim: 0, models: null, model: null, draft: null, chat: [], busy: false };
 let runTimer = null, runSeq = 0;
 
@@ -37,37 +34,56 @@ async function api(path, body) {
 }
 function scheduleRun(delay = 200) { clearTimeout(runTimer); runTimer = setTimeout(run, delay); }
 async function run() {
-  const seq = ++runSeq;
-  document.body.classList.add("loading");
+  const seq = ++runSeq, first = !state.loaded;
+  if (first) { state.loading = true; skeleton(); }
   try {
     const data = await api("audit", { csv: state.csv, name: state.name, dims: state.dims, top: state.top, thr: state.thr, dept: state.dept });
-    if (seq !== runSeq) return;
+    if (seq !== runSeq) return false;
     state.data = data; state.dims = data.settings.dims; state.loaded = true;
     if (state.activeDim >= data.dims.length) state.activeDim = 0;
     showError("");
     renderAll();
+    return true;
   } catch (e) {
-    if (seq === runSeq) showError(e.message);
+    if (seq === runSeq) { showError(e.message); if (first) { state.loaded = false; route(); } }
+    return false;
   } finally {
-    if (seq === runSeq) document.body.classList.remove("loading");
+    if (seq === runSeq) state.loading = false;
   }
 }
 function showError(msg) { const el = $("#error"); el.hidden = !msg; el.textContent = msg; }
+function toast(msg) {
+  const t = document.createElement("div");
+  t.className = "toast"; t.innerHTML = `<svg viewBox="0 0 20 20" width="15" height="15"><path d="m5 10.5 3 3 7-7"/></svg>${esc(msg)}`;
+  $("#toasts").appendChild(t);
+  setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 250); }, 2200);
+}
+function skeleton() {
+  ["empty", "groups", "report"].forEach((v) => { $(`#view-${v}`).hidden = true; });
+  $("#view-overview").hidden = false;
+  $("#verdict").innerHTML = `<div class="sk" style="width:150px;height:26px;border-radius:99px"></div><div class="sk" style="width:70%;height:34px;margin-top:16px"></div><div class="sk" style="width:45%;height:16px;margin-top:12px"></div>`;
+  $("#suggest").innerHTML = "";
+  $("#kpis").innerHTML = Array(4).fill(`<div class="kpi"><div class="sk" style="width:60%;height:14px"></div><div class="sk" style="width:45%;height:30px;margin-top:12px"></div><div class="sk" style="width:100%;height:6px;margin-top:22px"></div></div>`).join("");
+  $("#flagged").innerHTML = Array(3).fill(`<div class="sk" style="height:44px;margin:10px 0"></div>`).join("");
+  $("#matrix").innerHTML = `<div class="sk" style="height:140px"></div>`;
+  $("#top-title").textContent = "Loading…";
+}
 
 /* ------------------------------------------------------------------ routing */
 function route() {
   const want = (location.hash || "#overview").slice(1);
-  state.view = ["overview", "groups", "report"].includes(want) ? want : "overview";
+  state.view = TITLES[want] ? want : "overview";
   const show = state.loaded ? state.view : "empty";
   ["empty", "overview", "groups", "report"].forEach((v) => { $(`#view-${v}`).hidden = v !== show; });
   $$("#nav .nav-item").forEach((a) => { a.classList.toggle("active", state.loaded && a.dataset.view === show); a.classList.toggle("disabled", !state.loaded); a.setAttribute("aria-current", a.dataset.view === show ? "page" : "false"); });
-  $("#top-actions").hidden = !state.loaded;
   $("#open-settings").classList.toggle("disabled", !state.loaded);
+  $("#top-actions").hidden = !state.loaded;
+  $("#go-report").hidden = state.view === "report";
   $("#source-card").hidden = !state.loaded;
-  $("#crumb").textContent = state.loaded ? `${datasetName()}${state.view === "overview" ? "" : " / " + { groups: "Group analysis", report: "Remediation report" }[state.view]}` : "New audit";
-  window.scrollTo(0, 0);
+  $("#top-title").textContent = state.loaded ? TITLES[state.view] : "New audit";
+  document.title = state.loaded ? `${TITLES[state.view]} · Rating Fairness Audit` : "Rating Fairness Audit";
 }
-function go(view) { if (location.hash !== "#" + view) location.hash = view; else route(); }
+function go(view) { if (location.hash !== "#" + view) location.hash = view; else route(); window.scrollTo(0, 0); }
 function datasetName() { return state.csv ? state.name : "Sample dataset"; }
 
 /* ------------------------------------------------------------------ plain language */
@@ -98,7 +114,8 @@ function source(it) {
 
 /* ------------------------------------------------------------------ render */
 function renderAll() {
-  renderShell();
+  $("#source-name").textContent = datasetName();
+  $("#source-meta").textContent = `${state.data.employees.toLocaleString()} employees${state.data.settings.dept !== "All" ? ", " + state.data.settings.dept : ""}`;
   renderOverview();
   renderTabs();
   renderGroups();
@@ -109,18 +126,19 @@ function renderAll() {
   renderDraft();
   route();
 }
-function renderShell() {
-  const d = state.data;
-  $("#source-name").textContent = datasetName();
-  $("#source-meta").textContent = `${d.employees.toLocaleString()} employees${d.settings.dept !== "All" ? ", " + d.settings.dept : ""}`;
+function questions() {
+  const d = state.data, worst = issues()[0];
+  return [
+    worst && d.has_truth ? `Is the gap for ${who(worst.r.dim, worst.g.group, false)} coming from the AI or from managers?` : "What extra data would make this audit stronger?",
+    "What should HR do first, before ratings are final?",
+    "Summarise this for HR leadership in three sentences.",
+    "Explain equalised odds using these results.",
+  ];
 }
 
 function renderOverview() {
   const d = state.data, o = d.overall, list = issues(), bad = list.filter((x) => x.level === "bad"), warn = list.filter((x) => x.level === "warn");
   const dims = joinAnd(d.dims.map((r) => label(r.dim).toLowerCase()));
-  $("#scope").innerHTML = `${d.employees.toLocaleString()} employees compared by ${esc(dims)}${d.settings.dept !== "All" ? `, ${esc(d.settings.dept)} only` : ""}. Top rating means ${esc(d.settings.top.toLowerCase())}. <button type="button" id="scope-edit">Edit settings</button>`;
-  $("#scope-edit").onclick = openSettings;
-
   let cls, lab, title;
   if (bad.length) {
     cls = "bad"; lab = "Possible bias found";
@@ -128,54 +146,59 @@ function renderOverview() {
     title = `The AI gives ${joinAnd(names)} fewer top ratings than other employees.`;
   } else if (warn.length) { cls = "warn"; lab = "Monitor"; title = `No group fails the four-fifths test, but ${warn.length === 1 ? "one group is" : warn.length + " groups are"} close to the line.`; }
   else { cls = "ok"; lab = "No bias found"; title = "The AI gives top ratings to every group at a similar rate."; }
-  $("#verdict").className = "verdict " + cls;
-  $("#verdict").innerHTML = `<span class="ic">${ICON[cls]}</span><div><div class="v-label">${lab}</div><div class="v-title">${esc(title)}</div></div>`;
+  $("#verdict").innerHTML = `<span class="pill ${cls}"><span class="dot ${cls}"></span>${lab}</span><h2>${esc(title)}</h2>
+    <p class="scope">${d.employees.toLocaleString()} employees in ${esc(datasetName().toLowerCase() === "sample dataset" ? "the sample dataset" : datasetName())}, compared by ${esc(dims)}${d.settings.dept !== "All" ? ` in ${esc(d.settings.dept)}` : ""}. Top rating means ${esc(d.settings.top.toLowerCase())}. <button type="button" id="scope-edit">Change</button></p>`;
+  $("#scope-edit").onclick = openSettings;
+  $("#suggest").innerHTML = questions().slice(0, 3).map((q) => `<button type="button">${esc(q)}</button>`).join("");
 
-  const gap = d.has_truth ? (o.ai_top_rate - o.mgmt_top_rate) * 100 : null;
+  const groups = d.dims.flatMap((r) => r.groups.map((g) => g.status));
+  const thrPos = Math.min(100, d.settings.thr * 100), worstPos = Math.min(100, o.worst_di * 100);
   const tiles = [
-    { l: "Employees audited", v: d.employees.toLocaleString(), n: `${o.dimensions} dimension${o.dimensions > 1 ? "s" : ""}, ${d.dims.reduce((a, r) => a + r.groups.length, 0)} groups` },
-    { l: "Groups flagged", v: `${bad.length}`, n: warn.length ? `<span class="dot warn"></span>${warn.length} more to monitor` : `<span class="dot ok"></span>None close to the line` },
-    { l: "Lowest impact ratio", v: r2(o.worst_di), n: `${esc(o.worst_group)}, ${esc(o.worst_dim.toLowerCase())}. Threshold ${d.settings.thr.toFixed(2)}` },
-    d.has_truth ? { l: "Top ratings, AI vs managers", v: `${pct(o.ai_top_rate, 1)}`, n: `Managers ${pct(o.mgmt_top_rate, 1)} (${gap >= 0 ? "+" : "−"}${Math.abs(gap).toFixed(1)} points)` }
-      : { l: "Top ratings by AI", v: pct(o.ai_top_rate, 1), n: "No manager benchmark in file" },
+    { l: "Employees audited", v: d.employees.toLocaleString(), n: `${o.dimensions} dimension${o.dimensions > 1 ? "s" : ""}, ${groups.length} groups`,
+      viz: `<div class="tags">${d.dims.map((r) => `<span>${esc(label(r.dim))}</span>`).join("")}</div>` },
+    { l: "Groups flagged", v: `${bad.length}<span class="muted" style="font-size:18px"> / ${groups.length}</span>`, n: warn.length ? `${warn.length} more to monitor` : "None close to the line",
+      viz: `<div class="pips" aria-hidden="true">${groups.slice().sort((a, b) => "bad warn ok small".indexOf(a) - "bad warn ok small".indexOf(b)).map((s) => `<i class="${s}"></i>`).join("")}</div>` },
+    { l: "Lowest impact ratio", v: r2(o.worst_di), n: `${esc(o.worst_group)}, ${esc(o.worst_dim.toLowerCase())}`,
+      viz: `<div class="meter" aria-hidden="true"><i style="width:${worstPos}%;background:var(${o.worst_di < d.settings.thr ? "--dot-bad" : o.worst_di < 0.9 ? "--dot-warn" : "--dot-ok"})"></i><b style="left:${thrPos}%"></b></div><div class="meter-cap"><span>0</span><span>threshold ${d.settings.thr.toFixed(2)}</span><span>1.0</span></div>` },
+    d.has_truth
+      ? { l: "Top ratings, AI vs managers", v: pct(o.ai_top_rate, 1), n: `Managers ${pct(o.mgmt_top_rate, 1)}`,
+          viz: `<div class="duo" aria-hidden="true"><span>AI</span><span class="track"><i style="width:${o.ai_top_rate * 100}%;background:var(--ai)"></i></span><span>Managers</span><span class="track"><i style="width:${o.mgmt_top_rate * 100}%;background:var(--mgr)"></i></span></div>` }
+      : { l: "Top ratings by AI", v: pct(o.ai_top_rate, 1), n: "No manager benchmark in file", viz: "" },
   ];
-  $("#kpis").innerHTML = tiles.map((t) => `<div class="kpi"><div class="k-label">${t.l}</div><div class="k-value">${t.v}</div><div class="k-note">${t.n}</div></div>`).join("");
+  $("#kpis").innerHTML = tiles.map((t) => `<div class="kpi"><div class="k-label">${t.l}</div><div class="k-value">${t.v}</div><div class="k-note">${t.n}</div><div class="k-viz">${t.viz}</div></div>`).join("");
 
   $("#flag-count").textContent = list.length ? `${list.length} group${list.length > 1 ? "s" : ""}` : "";
-  $("#flagged").innerHTML = list.length ? `<div class="table-wrap"><table class="data flag-table">
-      <thead><tr><th>Status</th><th>Group</th><th>Finding</th><th>Top-rating rate vs reference</th><th>Source of gap</th><th></th></tr></thead>
-      <tbody>${list.map((it) => {
-        const less = Math.round((1 - it.g.impact_ratio) * 100), s = source(it);
-        return `<tr>
-          <td><span class="badge ${it.level}"><span class="dot ${it.level}"></span>${it.level === "bad" ? "Adverse impact" : "Monitor"}</span></td>
-          <td><div class="f-group">${esc(it.g.group)}</div><div class="f-dim">${esc(label(it.r.dim))}, ${it.g.n} people</div></td>
-          <td class="f-text"><b>${less}% fewer top ratings</b> than ${esc(who(it.r.dim, it.ref.group, false))} (impact ratio ${r2(it.g.impact_ratio)})${d.has_scores && it.g.score_gap <= -1 ? `. AI scores them ${Math.abs(it.g.score_gap).toFixed(1)} points below managers` : ""}.</td>
-          <td class="bars2">${miniBars(it)}</td>
-          <td class="src">${s.text}</td>
-          <td class="num"><button type="button" class="link-btn" data-dim="${it.di}">Analyse</button></td></tr>`;
-      }).join("")}</tbody></table></div>` : `<p class="empty-row">No group is below or close to the threshold.</p>`;
+  $("#flagged").innerHTML = list.length ? `<div class="flist">${list.map((it) => {
+      const less = Math.round((1 - it.g.impact_ratio) * 100), s = source(it);
+      return `<div class="frow">
+        <div><span class="badge ${it.level}"><span class="dot ${it.level}"></span>${it.level === "bad" ? "Adverse impact" : "Monitor"}</span></div>
+        <div><div class="f-group">${esc(it.g.group)}</div><div class="f-dim">${esc(label(it.r.dim))}, ${it.g.n} people</div></div>
+        <div class="f-text"><b>${less}% fewer top ratings</b> than ${esc(who(it.r.dim, it.ref.group, false))}${d.has_scores && it.g.score_gap <= -1 ? `; AI scores them ${Math.abs(it.g.score_gap).toFixed(1)} points below managers` : ""}.<div class="f-src">Gap source: ${s.text}</div></div>
+        <div class="bars2">${miniBars(it)}</div>
+        <button type="button" class="link-btn" data-dim="${it.di}">Analyse</button></div>`;
+    }).join("")}</div>` : `<p class="empty-row"><span class="dot ok"></span>No group is below or close to the threshold.</p>`;
   $$("#flagged [data-dim]").forEach((b) => b.onclick = () => { state.activeDim = +b.dataset.dim; renderTabs(); renderGroups(); go("groups"); });
 
   $("#matrix").innerHTML = `<div class="matrix">${d.dims.map((r) => `<div class="mrow"><div class="mdim">${esc(label(r.dim))}</div><div class="mcells">${r.groups.map((g) => `
       <div class="mcell ${g.status}" data-tip="${esc(tipGroup(r, g))}">
         <div class="mg"><span>${esc(g.group)}${g.group === r.reference ? " (ref.)" : ""}</span><span class="dot ${g.status}"></span></div>
         <div class="mv">${r2(g.impact_ratio)}</div><div class="ms">${pct(g.selection_rate, 1)} rated top</div></div>`).join("")}</div></div>`).join("")}</div>
-    <div class="legend"><span><span class="dot bad"></span>Below ${d.settings.thr.toFixed(2)}: adverse impact</span><span><span class="dot warn"></span>${d.settings.thr.toFixed(2)} to 0.90: monitor</span><span><span class="dot ok"></span>0.90 or above</span><span><span class="dot small"></span>Fewer than ${d.options.min_n} people</span></div>`;
+    <div class="legend"><span><span class="dot bad"></span>Below ${d.settings.thr.toFixed(2)}: adverse impact</span><span><span class="dot warn"></span>${d.settings.thr.toFixed(2)}–0.90: monitor</span><span><span class="dot ok"></span>0.90 or above</span><span><span class="dot small"></span>Fewer than ${d.options.min_n} people</span></div>`;
 }
 
 function miniBars(it) {
-  const d = state.data, { g, ref } = it, W = 190, LAB = 0, bh = 9, gap = 3;
+  const d = state.data, { g, ref } = it, W = 200, bh = 7, gap = 6;
   const rows = [["selection_rate", "--ai", "AI"]];
   if (d.has_truth) rows.push(["mgmt_rate", "--mgr", "Managers"]);
-  const max = Math.max(...rows.flatMap(([k]) => [g[k], ref[k]]), 0.01) * 1.25, sx = (v) => ((W - 38) * v) / max;
+  const max = Math.max(...rows.flatMap(([k]) => [g[k], ref[k]]), 0.01) * 1.22, sx = (v) => ((W - 40) * v) / max;
   let s = "", y = 1;
   rows.forEach(([k, c, name]) => {
     const tip = esc(`<b>${name}</b><br>${g.group}: ${pct(g[k], 1)}<br>${ref.group}: ${pct(ref[k], 1)}`);
-    s += `<rect x="${LAB}" y="${y}" width="${Math.max(1, sx(g[k]))}" height="${bh}" rx="2" style="fill:var(${c})" data-tip="${tip}"/><text x="${sx(g[k]) + 4}" y="${y + bh / 2}" dominant-baseline="middle" class="ink">${pct(g[k])}</text>`;
-    s += `<rect x="${LAB}" y="${y + bh + gap}" width="${Math.max(1, sx(ref[k]))}" height="${bh}" rx="2" style="fill:var(--ref)" data-tip="${tip}"/><text x="${sx(ref[k]) + 4}" y="${y + bh + gap + bh / 2}" dominant-baseline="middle">${pct(ref[k])}</text>`;
-    y += 2 * bh + gap + 10;
+    s += `<rect x="0" y="${y}" width="${Math.max(2, sx(g[k]))}" height="${bh}" rx="4" style="fill:var(${c})" data-tip="${tip}"/><text x="${sx(g[k]) + 5}" y="${y + bh / 2}" dominant-baseline="middle" class="ink">${pct(g[k])}</text>`;
+    s += `<rect x="0" y="${y + bh + gap}" width="${Math.max(2, sx(ref[k]))}" height="${bh}" rx="4" style="fill:var(--ref)" data-tip="${tip}"/><text x="${sx(ref[k]) + 5}" y="${y + bh + gap + bh / 2}" dominant-baseline="middle">${pct(ref[k])}</text>`;
+    y += 2 * bh + gap + 12;
   });
-  return `<svg viewBox="0 0 ${W} ${y - 8}" role="img" aria-label="${esc(g.group)} vs ${esc(ref.group)}: AI ${pct(g.selection_rate)} vs ${pct(ref.selection_rate)}">${s}</svg>`;
+  return `<svg viewBox="0 0 ${W} ${y - 11}" role="img" aria-label="${esc(g.group)} vs ${esc(ref.group)}: AI ${pct(g.selection_rate)} vs ${pct(ref.selection_rate)}">${s}</svg>`;
 }
 
 function renderTabs() {
@@ -193,7 +216,7 @@ function renderGroups() {
   const pool = r.groups.filter((x) => x.n >= d.options.min_n);
   const lo = d.has_scores && (pool.length ? pool : r.groups).reduce((a, b) => (b.score_gap < a.score_gap ? b : a));
   const tiles = [
-    { l: "Lowest impact ratio", v: r2(r.worst_di), n: `<span class="dot ${r.status}"></span>${esc(r.worst_group)}` },
+    { l: "Lowest impact ratio", v: r2(r.worst_di), n: `<span class="dot ${r.status}"></span> ${esc(r.worst_group)}` },
     { l: "Parity difference", v: pct(r.dpd, 1), n: "Highest minus lowest top-rating rate" },
     { l: "Equalised odds difference", v: pct(r.eod, 1), n: d.has_truth ? "Largest gap in agreement with managers" : "Needs a manager benchmark" },
     { l: "Largest AI under-scoring", v: lo ? pts(lo.score_gap) : "—", n: lo ? esc(lo.group) : "Needs both scores" },
@@ -350,11 +373,12 @@ async function draftReport() {
   const btn = $("#draft-btn"), status = $("#draft-status");
   state.busy = true; btn.disabled = true; $("#go-report").disabled = true; state.draft = null; renderDraft();
   const t0 = Date.now();
-  const tick = () => { status.hidden = false; status.innerHTML = `<span class="spin"></span>Generating with ${esc(modelName(state.model))}. Free models can take up to a minute (${Math.round((Date.now() - t0) / 1000)} s).`; };
+  const tick = () => { status.hidden = false; status.innerHTML = `<span class="spin"></span>Writing with ${esc(modelName(state.model))}… ${Math.round((Date.now() - t0) / 1000)}s. Free models can take up to a minute.`; };
   tick(); const timer = setInterval(tick, 1000);
   try {
     const res = await api("report", { payload: state.data.payload, model: state.model });
     state.draft = { ...res, sig: sig(), at: new Date() };
+    toast("Report ready");
   } catch (e) {
     state.draft = { error: e.message };
   } finally {
@@ -366,7 +390,10 @@ function renderDraft() {
   const el = $("#draft-out"), dr = state.draft;
   if (!state.data) return;
   if (!dr) {
-    el.innerHTML = state.busy ? "" : `<div class="report"><div class="report-empty"><h2>No AI report yet</h2><p>Generate a narrative report from the audit figures, or download the standard report.</p></div></div>`;
+    el.innerHTML = state.busy ? `<div class="report"><div class="report-body"><div class="sk" style="height:18px;width:40%;margin-top:24px"></div><div class="sk" style="height:12px;margin-top:16px"></div><div class="sk" style="height:12px;margin-top:10px;width:92%"></div><div class="sk" style="height:12px;margin-top:10px;width:80%"></div><div class="sk" style="height:18px;width:30%;margin-top:28px"></div><div class="sk" style="height:12px;margin-top:16px"></div><div class="sk" style="height:12px;margin-top:10px;width:70%"></div></div></div>`
+      : `<div class="report"><div class="report-empty"><div class="ill">${SPARK}</div><h2>No report yet</h2><p>Generate a narrative report from the audit figures. It takes about half a minute.</p>
+        <div class="row center"><button type="button" class="btn primary" id="draft-empty">Generate with AI</button></div></div></div>`;
+    const b = $("#draft-empty"); if (b) b.onclick = draftReport;
     return;
   }
   if (dr.error) {
@@ -374,31 +401,24 @@ function renderDraft() {
       <div class="report"><div class="report-bar"><span class="meta">Standard report, generated from fixed rules</span></div><div class="report-body doc">${rulesHtml()}</div></div>`;
     return;
   }
-  const used = dr.model !== dr.requested_model ? `. ${esc(modelName(dr.requested_model))} was busy, so another free model answered` : "";
-  el.innerHTML = `${dr.stale ? `<div class="alert warn">The audit settings changed after this report was generated. Generate it again to match the current figures.</div>` : ""}
+  const used = dr.model !== dr.requested_model ? ` (${esc(modelName(dr.requested_model))} was busy)` : "";
+  el.innerHTML = `${dr.stale ? `<div class="alert warn">The audit settings changed after this report was written. Generate it again to match the current figures.</div>` : ""}
     ${dr.unverified.length ? `<div class="alert warn">Check these numbers before sharing: ${dr.unverified.map(esc).join(", ")}. They don't match the audit figures.</div>` : ""}
-    <div class="report"><div class="report-bar"><span class="meta">Generated by ${esc(modelName(dr.model))} on ${dr.at.toLocaleString()}${used}. Review before sharing.</span>
-      <div class="row"><button type="button" class="btn sm" id="copy-draft">Copy</button><button type="button" class="btn sm" id="dl-draft">Download .md</button></div></div>
+    <div class="report"><div class="report-bar"><span class="meta">${SPARK}Written by ${esc(modelName(dr.model))}${used}. Review before sharing.</span>
+      <div class="row"><button type="button" class="btn sm ghost" id="copy-draft">Copy</button><button type="button" class="btn sm" id="dl-draft">Download</button></div></div>
       <div class="report-body doc">${md(dr.text)}</div></div>`;
-  $("#dl-draft").onclick = () => download("bias_audit_report.md", `${dr.text}\n\n---\n*Generated by ${dr.model} via OpenRouter from the audit figures on ${dr.at.toISOString().slice(0, 10)}. Reviewed by: ______*\n`, "text/markdown");
-  $("#copy-draft").onclick = async (e) => { try { await navigator.clipboard.writeText(dr.text); e.target.textContent = "Copied"; } catch { e.target.textContent = "Copy failed"; } };
+  $("#dl-draft").onclick = () => { download("bias_audit_report.md", `${dr.text}\n\n---\n*Generated by ${dr.model} via OpenRouter from the audit figures on ${dr.at.toISOString().slice(0, 10)}. Reviewed by: ______*\n`, "text/markdown"); toast("Report downloaded"); };
+  $("#copy-draft").onclick = async () => { try { await navigator.clipboard.writeText(dr.text); toast("Report copied"); } catch { toast("Copy failed"); } };
 }
 
 /* ------------------------------------------------------------------ assistant */
 function renderChips() {
-  const d = state.data, worst = issues()[0];
-  const qs = [
-    "Summarise the results in three sentences for HR leadership.",
-    worst && d.has_truth ? `Is the gap for ${who(worst.r.dim, worst.g.group, false)} coming from the AI or from managers?` : "What extra data would make this audit stronger?",
-    "What should HR do first, before ratings are final?",
-    "Explain equalised odds using these results.",
-  ];
-  $("#chips").innerHTML = state.chat.length ? "" : qs.map((q) => `<button type="button" class="chip">${esc(q)}</button>`).join("");
+  $("#chips").innerHTML = state.chat.length ? "" : questions().map((q) => `<button type="button" class="chip">${esc(q)}</button>`).join("");
 }
 function renderChat() {
   $("#chat").innerHTML = state.chat.map((m) => m.role === "user" ? `<div class="msg user">${esc(m.content)}</div>`
     : m.error ? `<div class="msg err">${esc(m.content)}</div>`
-    : m.pending ? `<div class="msg assistant"><span class="spin"></span></div>`
+    : m.pending ? `<div class="msg assistant"><span class="typing"><i></i><i></i><i></i></span></div>`
     : `<div class="msg assistant"><div class="doc">${md(m.content)}</div><div class="meta">${esc(modelName(m.model))}${m.unverified && m.unverified.length ? `. Check these numbers: ${m.unverified.map(esc).join(", ")}` : ""}</div></div>`).join("");
   const c = $("#chat"); c.scrollTop = c.scrollHeight;
   if (state.data) renderChips();
@@ -406,6 +426,7 @@ function renderChat() {
 async function ask(q) {
   q = q.trim();
   if (!q || !state.data || state.busy) return;
+  openChat();
   state.busy = true; $("#chat-send").disabled = true;
   state.chat.push({ role: "user", content: q }, { role: "assistant", pending: true });
   renderChat();
@@ -419,10 +440,10 @@ async function ask(q) {
     state.busy = false; $("#chat-send").disabled = false; renderChat();
   }
 }
-function openChat() { $("#chat-panel").hidden = false; $("#chat-input").focus(); }
-function closeChat() { $("#chat-panel").hidden = true; $("#open-chat").focus(); }
+function openChat() { if (!state.loaded) return; $("#chat-panel").hidden = false; $("#scrim").hidden = false; setTimeout(() => $("#chat-input").focus(), 50); }
+function closeChat() { $("#chat-panel").hidden = true; $("#scrim").hidden = true; }
 
-/* ------------------------------------------------------------------ settings */
+/* ------------------------------------------------------------------ settings & theme */
 function openSettings() { if (!state.loaded) return; $("#settings").showModal(); }
 function renderSettings() {
   const d = state.data, o = d.options, selected = new Set(d.settings.dims);
@@ -454,6 +475,72 @@ function renderAIStatus() {
     ? `AI is on${ownKey() ? ", using your key" : ""}. If this model is busy, another free model answers automatically.`
     : "AI is off: no OpenRouter key is set on the server. Add your own key below.";
 }
+function setTheme(t) {
+  try { t === "system" ? localStorage.removeItem("theme") : localStorage.setItem("theme", t); } catch {}
+  if (t === "system") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = t;
+  $$("[data-theme-set]").forEach((b) => b.setAttribute("aria-checked", b.dataset.themeSet === t));
+}
+
+/* ------------------------------------------------------------------ command palette */
+const ICONS = {
+  go: `<svg viewBox="0 0 20 20" width="16" height="16"><path d="M7 5l5 5-5 5"/></svg>`,
+  up: `<svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 13V3m0 0-4 4m4-4 4 4M3 14v3h14v-3"/></svg>`,
+  ai: SPARK,
+  dl: `<svg viewBox="0 0 20 20" width="16" height="16"><path d="M10 3v10m0 0-4-4m4 4 4-4M3 15v2h14v-2"/></svg>`,
+  cog: `<svg viewBox="0 0 20 20" width="16" height="16"><path d="M3 6h8m4 0h2M3 14h2m4 0h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/></svg>`,
+  moon: `<svg viewBox="0 0 20 20" width="16" height="16"><path d="M16 12.5A6.5 6.5 0 0 1 7.5 4a6.5 6.5 0 1 0 8.5 8.5z"/></svg>`,
+};
+function commands() {
+  const c = [];
+  const L = state.loaded;
+  if (L) {
+    c.push({ g: "Go to", t: "Overview", i: "go", k: "G O", run: () => go("overview") });
+    c.push({ g: "Go to", t: "Group analysis", i: "go", k: "G G", run: () => go("groups") });
+    c.push({ g: "Go to", t: "Remediation report", i: "go", k: "G R", run: () => go("report") });
+    state.data.dims.forEach((r, i) => c.push({ g: "Go to", t: `${label(r.dim)} analysis`, i: "go", run: () => { state.activeDim = i; renderTabs(); renderGroups(); go("groups"); } }));
+    c.push({ g: "Actions", t: "Generate report with AI", i: "ai", run: draftReport });
+    c.push({ g: "Actions", t: "Ask AI about these results", i: "ai", k: "/", run: openChat });
+    c.push({ g: "Actions", t: "Export metrics as CSV", i: "dl", run: exportMetrics });
+    c.push({ g: "Actions", t: "Download standard report", i: "dl", run: () => { download("bias_audit_standard_report.md", state.data.report_md, "text/markdown"); toast("Standard report downloaded"); } });
+    c.push({ g: "Actions", t: "Audit settings", i: "cog", run: openSettings });
+  }
+  c.push({ g: "Data", t: "Upload a ratings file", i: "up", run: () => { if (L) resetToUpload(); $("#file").click(); } });
+  c.push({ g: "Data", t: "Use the sample dataset", i: "up", run: useSample });
+  c.push({ g: "Data", t: "Download CSV template", i: "dl", run: () => { location.href = "/api/sample"; } });
+  ["light", "dark", "system"].forEach((t) => c.push({ g: "Theme", t: `${t[0].toUpperCase() + t.slice(1)} theme`, i: "moon", run: () => setTheme(t) }));
+  return c;
+}
+let cmdSel = 0, cmdItems = [];
+function openCmd() { const d = $("#cmd"); if (d.open) return; $("#cmd-input").value = ""; renderCmd(); d.showModal(); $("#cmd-input").focus(); }
+function renderCmd() {
+  const q = $("#cmd-input").value.trim().toLowerCase();
+  cmdItems = commands().filter((c) => !q || (c.g + " " + c.t).toLowerCase().includes(q));
+  cmdSel = Math.min(cmdSel, Math.max(0, cmdItems.length - 1));
+  let last = "", html = "";
+  cmdItems.forEach((c, i) => {
+    if (c.g !== last) { html += `<div class="cmd-group">${c.g}</div>`; last = c.g; }
+    html += `<button type="button" class="cmd-item" role="option" data-i="${i}" aria-selected="${i === cmdSel}">${ICONS[c.i]}<span>${esc(c.t)}</span>${c.k ? `<kbd>${c.k}</kbd>` : ""}</button>`;
+  });
+  $("#cmd-list").innerHTML = html || `<div class="cmd-empty">No matching commands</div>`;
+}
+function runCmd(i) { const c = cmdItems[i]; if (!c) return; $("#cmd").close(); c.run(); }
+
+/* ------------------------------------------------------------------ data */
+async function loadFile(f) {
+  if (!f) return;
+  if (!/\.csv$/i.test(f.name)) { showError("Upload a CSV file. In Excel, use File → Save As → CSV first."); return; }
+  if (f.size > 4e6) { showError("That file is larger than 4 MB. Upload a smaller extract."); return; }
+  state.csv = await f.text(); state.name = f.name; state.dims = null; state.dept = "All"; state.draft = null; state.chat = [];
+  renderChat();
+  if (await run()) { go("overview"); toast(`${f.name} loaded`); }
+}
+async function useSample() {
+  state.csv = null; state.name = null; state.dims = null; state.dept = "All"; state.draft = null; state.chat = [];
+  renderChat();
+  if (await run()) { go("overview"); toast("Sample dataset loaded"); }
+}
+function resetToUpload() { state.loaded = false; state.data = null; state.csv = null; state.name = null; state.draft = null; state.chat = []; showError(""); closeChat(); route(); }
+function exportMetrics() { if (!state.data) return; download("bias_audit_metrics.csv", state.data.metrics_csv, "text/csv"); toast("Metrics exported"); }
 
 /* ------------------------------------------------------------------ markdown (small, safe subset) */
 function inline(s) {
@@ -513,16 +600,10 @@ function bindTooltip() {
   });
   document.addEventListener("scroll", () => { tip.hidden = true; }, true);
 }
-async function loadFile(f) {
-  if (!f) return;
-  if (!/\.csv$/i.test(f.name)) { showError("Upload a CSV file. Save Excel sheets as CSV first."); return; }
-  if (f.size > 4e6) { showError("That file is larger than 4 MB. Upload a smaller extract."); return; }
-  state.csv = await f.text(); state.name = f.name; state.dims = null; state.dept = "All"; state.draft = null; state.chat = [];
-  renderChat(); await run(); if (state.loaded) go("overview");
-}
-function resetToUpload() { state.loaded = false; state.data = null; state.csv = null; state.name = null; state.draft = null; state.chat = []; showError(""); $("#chat-panel").hidden = true; route(); }
+function typing(e) { return ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName) || e.target.isContentEditable; }
+let gPressed = 0;
 function bind() {
-  window.addEventListener("hashchange", route);
+  window.addEventListener("hashchange", () => { route(); window.scrollTo(0, 0); });
   $("#dim-tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; state.activeDim = +b.dataset.i; renderTabs(); renderGroups(); });
   $("#dim-tabs").addEventListener("keydown", (e) => {
     if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
@@ -531,14 +612,18 @@ function bind() {
   });
   $("#draft-btn").addEventListener("click", draftReport);
   $("#go-report").addEventListener("click", () => { go("report"); if (!state.draft || state.draft.error || state.draft.stale) draftReport(); });
-  $("#dl-rules").addEventListener("click", () => state.data && download("bias_audit_standard_report.md", state.data.report_md, "text/markdown"));
-  $("#export").addEventListener("click", () => state.data && download("bias_audit_metrics.csv", state.data.metrics_csv, "text/csv"));
+  $("#dl-rules").addEventListener("click", () => { if (!state.data) return; download("bias_audit_standard_report.md", state.data.report_md, "text/markdown"); toast("Standard report downloaded"); });
+  $("#export").addEventListener("click", exportMetrics);
   $("#open-chat").addEventListener("click", openChat);
   $("#close-chat").addEventListener("click", closeChat);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#chat-panel").hidden && !$("#settings").open) closeChat(); });
+  $("#scrim").addEventListener("click", closeChat);
+  $("#askbar").addEventListener("submit", (e) => { e.preventDefault(); const v = $("#askbar-input").value; $("#askbar-input").value = ""; if (v.trim()) ask(v); else openChat(); });
+  $("#suggest").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) ask(b.textContent); });
   $("#chips").addEventListener("click", (e) => { const c = e.target.closest(".chip"); if (c) ask(c.textContent); });
-  $("#chat-form").addEventListener("submit", (e) => { e.preventDefault(); const v = $("#chat-input").value; $("#chat-input").value = ""; ask(v); });
-  $("#chat-input").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#chat-form").requestSubmit(); } });
+  const ta = $("#chat-input");
+  $("#chat-form").addEventListener("submit", (e) => { e.preventDefault(); const v = ta.value; ta.value = ""; ta.style.height = ""; ask(v); });
+  ta.addEventListener("input", () => { ta.style.height = "auto"; ta.style.height = Math.min(140, ta.scrollHeight) + "px"; });
+  ta.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#chat-form").requestSubmit(); } });
   $("#chat-clear").addEventListener("click", () => { state.chat = []; renderChat(); });
   $("#open-settings").addEventListener("click", openSettings);
   $("#change-data").addEventListener("click", resetToUpload);
@@ -554,7 +639,28 @@ function bind() {
   ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
   ["dragleave", "drop"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove("over"); }));
   drop.addEventListener("drop", (e) => loadFile(e.dataTransfer.files[0]));
-  $("#use-sample").addEventListener("click", async () => { state.csv = null; state.name = null; state.dims = null; state.dept = "All"; state.draft = null; state.chat = []; renderChat(); await run(); if (state.loaded) go("overview"); });
+  $("#use-sample").addEventListener("click", useSample);
+  $$("[data-theme-set]").forEach((b) => b.addEventListener("click", () => setTheme(b.dataset.themeSet)));
+  let cur = "system"; try { cur = localStorage.getItem("theme") || "system"; } catch {}
+  $$("[data-theme-set]").forEach((b) => b.setAttribute("aria-checked", b.dataset.themeSet === cur));
+  // command palette
+  $("#open-cmd").addEventListener("click", openCmd);
+  $("#cmd-input").addEventListener("input", () => { cmdSel = 0; renderCmd(); });
+  $("#cmd-input").addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); cmdSel = (cmdSel + (e.key === "ArrowDown" ? 1 : cmdItems.length - 1)) % Math.max(1, cmdItems.length); renderCmd(); $(`#cmd-list [data-i="${cmdSel}"]`)?.scrollIntoView({ block: "nearest" }); }
+    if (e.key === "Enter") { e.preventDefault(); runCmd(cmdSel); }
+  });
+  $("#cmd-list").addEventListener("click", (e) => { const b = e.target.closest(".cmd-item"); if (b) runCmd(+b.dataset.i); });
+  $("#cmd").addEventListener("click", (e) => { if (e.target === $("#cmd")) $("#cmd").close(); });
+  // keyboard shortcuts
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openCmd(); return; }
+    if (e.key === "Escape" && !$("#chat-panel").hidden && !$("#settings").open && !$("#cmd").open) { closeChat(); return; }
+    if (typing(e) || e.metaKey || e.ctrlKey || e.altKey || !state.loaded || $("#cmd").open || $("#settings").open) return;
+    if (e.key === "/") { e.preventDefault(); openChat(); return; }
+    if (e.key.toLowerCase() === "g") { gPressed = Date.now(); return; }
+    if (Date.now() - gPressed < 800) { const v = { o: "overview", g: "groups", r: "report" }[e.key.toLowerCase()]; if (v) { go(v); gPressed = 0; } }
+  });
 }
 
 bind();
