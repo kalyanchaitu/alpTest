@@ -272,6 +272,7 @@ def draft(body: dict, headers: dict, caller=None) -> dict:
         text, used = (caller or _call)(llm_report.build_messages(payload, passages), key, model)
     except llm_report.LLMError as e:
         raise ApiError(str(e), 502)
+    text = kb.normalize_citations(text)
     cites = kb.check_citations(text, passages)
     return {"text": text, "model": used, "requested_model": model, "key": key_source,
             "unverified": llm_report.unverified_numbers(text, payload, passages),
@@ -301,6 +302,7 @@ def chat(body: dict, headers: dict, caller=None) -> dict:
         text, used = (caller or _call)(llm_report.build_chat_messages(payload, history, passages), key, model)
     except llm_report.LLMError as e:
         raise ApiError(str(e), 502)
+    text = kb.normalize_citations(text)
     cites = kb.check_citations(text, passages)
     return {"text": text, "model": used, "requested_model": model, "key": key_source,
             "unverified": llm_report.unverified_numbers(text, payload, passages),

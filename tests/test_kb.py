@@ -90,3 +90,11 @@ def test_audit_and_kb_routes(payload):
     status, ctype, body = webapi.handle("GET", "kb", {}, b"")
     k = json.loads(body)
     assert status == 200 and len(k["documents"]) == 5 and len(k["passages"]) == len(kb.library())
+
+
+def test_normalize_citations_handles_typographic_dashes_and_parentheses():
+    text = "Gap is AI-driven (FAIR‑3) and [FAIR‑4]; see [POL–4]. Keep (2024) and [x] alone."
+    out = kb.normalize_citations(text)
+    assert "[FAIR-3]" in out and "[FAIR-4]" in out and "[POL-4]" in out
+    assert "(2024)" in out and "[x]" in out
+    assert kb.citations(out) == ["FAIR-3", "FAIR-4", "POL-4"]

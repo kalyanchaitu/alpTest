@@ -202,6 +202,20 @@ def retrieve_for_question(question: str, k: int = 4) -> list[dict]:
     return [p.as_dict(s) for p, s in found if s >= 0.5 * top]
 
 
+_DASHES = "\u2010\u2011\u2012\u2013\u2014\u2212"
+_LOOSE_CITE = re.compile(r"([\[(])\s*([A-Z]{2,6})\s*[-%s]\s*(\d{1,2})\s*([\])])" % _DASHES)
+
+
+def normalize_citations(text: str) -> str:
+    """Models sometimes write citations as (FAIR‑3) or [POL–4] with typographic dashes. Rewrite every such
+    reference as [FAIR-3] so the checker and the page's citation chips recognise it."""
+    def fix(m):
+        if (m.group(1) == "[") != (m.group(4) == "]"):
+            return m.group(0)
+        return f"[{m.group(2)}-{m.group(3)}]"
+    return _LOOSE_CITE.sub(fix, text or "")
+
+
 def citations(text: str) -> list[str]:
     return list(dict.fromkeys(CITE.findall(text or "")))
 
