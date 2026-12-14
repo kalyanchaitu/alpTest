@@ -136,6 +136,9 @@ class Prepared:
     ref_source: str = DEFAULT_REF                   # "independent" or "manager"
     quality: list = field(default_factory=list)   # data-quality findings: {"level": "warn"|"info", "message": str}
     excluded: int = 0     # rows left out because their AI (or management) rating was missing or invalid
+    min_n: int = MIN_N        # groups below this are shown but not judged (adjustable)
+    dpd_thr: float = DPD_THR  # statistical parity difference threshold (adjustable)
+    eo_thr: float = EO_THR    # threshold for the TPR and FPR gaps (adjustable)
 
 
 def candidate_dims(raw: pd.DataFrame) -> list[str]:
@@ -275,6 +278,9 @@ def prepare(raw: pd.DataFrame, dims: list[str] | None = None, top: str = DEFAULT
         quality.append({"level": "warn", "message": f"{cleaned} group names were cleaned before use (formatting "
                                                     f"characters, very long names, or text that looked like an "
                                                     f"instruction to the AI)."})
+    dept_col = next((c for c in sub.columns if str(c).strip().lower() in ("department", "function")), None)
+    if dept_col is not None:   # kept for the function x group heatmap
+        df["_dept"] = sub[dept_col].astype(str).str.strip().map(lambda v: guardrails.clean_label(v)[0] or "Unknown").to_numpy()
     df["decision"] = ai_flag[keep].to_numpy()
     df["qualified"] = m_flag[keep].to_numpy() if m_flag is not None else False
     df["ai_score"] = ai_score[keep].to_numpy() if ai_score is not None else np.nan
@@ -332,8 +338,8 @@ class DimResult:
 STATUS_TEXT = {"bad": "Potential adverse impact", "warn": "Monitor", "ok": "Within threshold", "small": "Low sample"}
 
 
-def group_status(row, thr: float) -> str:
-    if row["n"] < MIN_N:
+def group_status(row, thr: float, min_n: int = MIN_N) -> str:
+    if row["n"] < min_n:
         return "small"
     if row["impact_ratio"] < thr:
         return "bad"
@@ -359,13 +365,13 @@ def analyse(p: Prepared, dim: str, thr: float = 0.8) -> DimResult:
         agg["tpr"] = np.nan
         agg["fpr"] = np.nan
 
-    elig = agg[agg["n"] >= MIN_N]
+    elig = agg[agg["n"] >= p.min_n]
     if elig.empty:
         elig = agg
     ref = elig["selection_rate"].idxmax()
     ref_rate = agg.loc[ref, "selection_rate"]
     agg["impact_ratio"] = agg["selection_rate"] / ref_rate if ref_rate else np.nan
-    agg["status"] = agg.apply(group_status, axis=1, thr=thr)
+    agg["status"] = agg.apply(group_status, axis=1, thr=thr, min_n=p.min_n)
     r_sel, r_n = agg.loc[ref, "selected"], agg.loc[ref, "n"]
     agg["p_value"] = [np.nan if g == ref else fisher_p(row.selected, row.n, r_sel, r_n) for g, row in agg.iterrows()]
     agg["significant"] = agg["p_value"] < ALPHA
@@ -387,6 +393,21 @@ def analyse(p: Prepared, dim: str, thr: float = 0.8) -> DimResult:
                      dpd=float(elig["selection_rate"].max() - elig["selection_rate"].min()),
                      tpr_gap=tpr_gap, fpr_gap=fpr_gap, eod=eod,
                      worst_group=str(worst), worst_di=worst_di, status=status)
+
+
+def function_heatmap(p: Prepared, dim: str) -> dict | None:
+    """AI top-rating rate for each function (department) x group. Cells under the minimum group size carry no rate."""
+    if "_dept" not in p.df or dim == "_dept":
+        return None
+    t = p.df.groupby(["_dept", dim])["decision"].agg(["size", "mean"]).reset_index()
+    groups = [str(g) for g in p.df[dim].value_counts().index]
+    rows = sorted(t["_dept"].astype(str).unique())
+    cells = {f"{r}|{g}": {"n": int(n), "rate": (float(m) if n >= p.min_n else None)}
+             for r, g, n, m in t[["_dept", dim, "size", "mean"]].itertuples(index=False)}
+    for r in rows:
+        for g in groups:
+            cells.setdefault(f"{r}|{g}", {"n": 0, "rate": None})
+    return {"rows": rows, "cols": groups, "cells": cells, "min_n": p.min_n}
 
 
 def rating_distribution(p: Prepared, dim: str) -> pd.DataFrame:
@@ -431,7 +452,7 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
     for r in results:
         L = label(r.dim)
         g = r.groups
-        big = g[g["n"] >= MIN_N]
+        big = g[g["n"] >= p.min_n]
         ref = g.loc[g["group"] == r.reference].iloc[0]
         bad = big[big["impact_ratio"] < thr]
         warn = big[(big["impact_ratio"] >= thr) & (big["impact_ratio"] < 0.9)]
@@ -491,19 +512,19 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
                 owner="People Analytics", when="Every appraisal cycle",
                 success="The ratio stays at or above 0.90, or at least does not fall."))
 
-        if not len(bad) and not len(weak) and not len(warn) and r.dpd > DPD_THR:
+        if not len(bad) and not len(weak) and not len(warn) and r.dpd > p.dpd_thr:
             hi, lo = big.loc[big["selection_rate"].idxmax()], big.loc[big["selection_rate"].idxmin()]
             recs.append(Rec("Low", f"Watch the statistical parity difference in {L}",
                 f"The AI recommends a top rating for {pct(hi.selection_rate)} of {hi.group} employees and "
                 f"{pct(lo.selection_rate)} of {lo.group} employees, a gap of {pct(r.dpd)}, above the "
-                f"{DPD_THR * 100:.0f}-point parity threshold, although no group fails the four-fifths rule.",
+                f"{p.dpd_thr * 100:.0f}-point parity threshold, although no group fails the four-fifths rule.",
                 ["Track the gap in each appraisal cycle and investigate if it widens."],
-                evidence=f"Statistical parity difference {pct(r.dpd)} (threshold {DPD_THR * 100:.0f} points); "
+                evidence=f"Statistical parity difference {pct(r.dpd)} (threshold {p.dpd_thr * 100:.0f} points); "
                          f"{hi.group} n = {hi.n}, {lo.group} n = {lo.n}",
                 owner="People Analytics", when="Every appraisal cycle",
-                success=f"The gap is at or below {DPD_THR * 100:.0f} points at the follow-up audit."))
+                success=f"The gap is at or below {p.dpd_thr * 100:.0f} points at the follow-up audit."))
 
-        if r.tpr_gap is not None and r.tpr_gap > EO_THR:
+        if r.tpr_gap is not None and r.tpr_gap > p.eo_thr:
             hi, lo = big.loc[big["tpr"].idxmax()], big.loc[big["tpr"].idxmin()]
             recs.append(Rec("High" if r.tpr_gap > 0.15 else "Medium",
                 f"{lo.group} top performers are missed more often ({L})",
@@ -512,12 +533,12 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
                 [f"Re-review the {lo.group} top performers the AI under-rated before ratings feed pay or promotion decisions.",
                  "Flag every case where the AI recommendation and the reference rating are a full band apart for a second look."],
                 evidence=f"Equal opportunity difference (true positive rate): {lo.group} {pct(lo.tpr)} vs {hi.group} {pct(hi.tpr)}; "
-                         f"gap {pct(r.tpr_gap)} (threshold {EO_THR * 100:.0f} points)",
+                         f"gap {pct(r.tpr_gap)} (threshold {p.eo_thr * 100:.0f} points)",
                 owner="Line managers with HR Business Partner", when="Before ratings feed pay or promotion",
-                success=f"The equal opportunity difference is at or below {EO_THR * 100:.0f} points "
+                success=f"The equal opportunity difference is at or below {p.eo_thr * 100:.0f} points "
                         "at the follow-up audit."))
 
-        if r.fpr_gap is not None and r.fpr_gap > EO_THR:
+        if r.fpr_gap is not None and r.fpr_gap > p.eo_thr:
             hi, lo = big.loc[big["fpr"].idxmax()], big.loc[big["fpr"].idxmin()]
             recs.append(Rec("Medium", f"{hi.group} employees get unearned top ratings more often ({L})",
                 f"Of the employees {who} did not rate {top}, the AI still recommended {pct(hi.fpr)} of {hi.group} employees that high, "
@@ -525,19 +546,19 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
                 [f"Review top AI recommendations for {hi.group} where the reference rating disagreed.",
                  "Require the same evidence for a top rating in every group."],
                 evidence=f"False positive rate: {hi.group} {pct(hi.fpr)} vs {lo.group} {pct(lo.fpr)}; "
-                         f"gap {pct(r.fpr_gap)} (threshold {EO_THR * 100:.0f} points)",
+                         f"gap {pct(r.fpr_gap)} (threshold {p.eo_thr * 100:.0f} points)",
                 owner="HR Business Partner", when="Before ratings are final",
-                success=f"The gap is at or below {EO_THR * 100:.0f} points at the follow-up audit."))
+                success=f"The gap is at or below {p.eo_thr * 100:.0f} points at the follow-up audit."))
 
-        small = g[g["n"] < MIN_N]
+        small = g[g["n"] < p.min_n]
         if len(small):
             recs.append(Rec("Low", f"Too few employees in some {L} groups",
                 ", ".join(f"{x.group} (n={x.n})" for x in small.itertuples())
-                + f" {'have' if len(small) > 1 else 'has'} fewer than {MIN_N} employees, so their ratios are unreliable.",
+                + f" {'have' if len(small) > 1 else 'has'} fewer than {p.min_n} employees, so their ratios are unreliable.",
                 ["Pool several appraisal cycles before drawing conclusions, and review these ratings manually meanwhile."],
-                evidence=f"Minimum group size for a judgement: {MIN_N}",
+                evidence=f"Minimum group size for a judgement: {p.min_n}",
                 owner="People Analytics", when="Next appraisal cycle",
-                success=f"Each group has at least {MIN_N} employees in the pooled data."))
+                success=f"Each group has at least {p.min_n} employees in the pooled data."))
 
     recs.append(Rec("Medium", "Governance and monitoring",
         "Bias can return as the workforce, targets and the AI tool change.",
@@ -557,7 +578,7 @@ def summary_text(results: list[DimResult], thr: float, p: Prepared) -> str:
         return f"No dimension falls below the {thr} impact-ratio threshold for AI recommendations of {p.top_label.lower()}."
     worst = min(results, key=lambda r: r.worst_di)
     chance = [f"{x.group} ({label(r.dim)})" for r in flagged for x in r.groups.itertuples()
-              if x.n >= MIN_N and x.status == "bad" and not x.significant]
+              if x.n >= p.min_n and x.status == "bad" and not x.significant]
     out = (f"The AI recommendations show potential adverse impact in {len(flagged)} of {len(results)} dimensions "
            f"({', '.join(label(r.dim) for r in flagged)}). The lowest disparate impact ratio is {r2(worst.worst_di)} "
            f"({worst.worst_group}, {label(worst.dim)}).")
@@ -571,16 +592,17 @@ def method_text(thr: float, p: Prepared) -> str:
     eo = (f"Equalized odds compares the AI recommendation with the reference rating ({src['label'].lower()}), the "
           f"benchmark of actual performance: the true positive rate is the share of employees {src['who']} rated top "
           f"whom the AI also recommended for a top rating, and the false positive rate is the share of the rest whom "
-          f"the AI recommended for a top rating anyway. The equal opportunity difference is the gap in true positive rates; the equalized odds difference is the larger of the two gaps "
-          f"between groups, flagged above {EO_THR * 100:.0f} points. {src['caveat']} " if p.has_truth
+          f"the AI recommended for a top rating anyway. The equal opportunity difference is the gap in true positive rates "
+          f"and the false positive rate difference is the gap in false positive rates; each is flagged above "
+          f"{p.eo_thr * 100:.0f} points, and equalized odds holds only when both are within it. {src['caveat']} " if p.has_truth
           else "Equalized odds was not computed because no reference rating was provided. ")
     return (f"A top rating means {p.top_label} (score {90 if p.top_label == 'Outstanding only' else HIGH_CUTOFF}+). "
             f"For each dimension, the share of employees for whom the AI recommends a top rating was compared across "
             f"groups. The disparate impact ratio divides each group's rate by the highest group's rate (four-fifths rule, "
             f"threshold {thr}). Statistical parity difference is the gap between the highest and lowest rates, flagged "
-            f"above {DPD_THR * 100:.0f} percentage points; neither needs a reference rating. {eo}Each group's top-rating rate is compared with the comparison group's (the group the AI recommends most often for a top rating) using "
+            f"above {p.dpd_thr * 100:.0f} percentage points; neither needs a reference rating. {eo}Each group's top-rating rate is compared with the comparison group's (the group the AI recommends most often for a top rating) using "
             f"Fisher's exact test; a gap with p below {ALPHA} is marked 'Likely real', otherwise 'Could be chance'. "
-            f"Groups with fewer than {MIN_N} employees are excluded from summary figures, and figures for groups under "
+            f"Groups with fewer than {p.min_n} employees are excluded from summary figures, and figures for groups under "
             f"{MIN_SHOW} are hidden to protect individuals. Metric names and definitions follow IBM AI Fairness 360 and "
             f"Microsoft Fairlearn. The four-fifths rule is a screening test, not a legal "
             f"finding: a flag means investigate, not that discrimination is proven. Retraining the AI model is out of "
@@ -588,7 +610,8 @@ def method_text(thr: float, p: Prepared) -> str:
 
 
 def settings_notes(thr: float, top: str, dept: str = "All", dims: list[str] | None = None,
-                   default_dims: list[str] | None = None, ref_source: str = DEFAULT_REF) -> list[str]:
+                   default_dims: list[str] | None = None, ref_source: str = DEFAULT_REF,
+                   dpd_thr: float = DPD_THR, eo_thr: float = EO_THR, min_n: int = MIN_N) -> list[str]:
     """Plain-language notes for every setting that differs from the default, so a changed threshold or a filter
     can never quietly change the verdict."""
     notes = []
@@ -598,6 +621,13 @@ def settings_notes(thr: float, top: str, dept: str = "All", dims: list[str] | No
     if abs(thr - DEFAULT_THR) > 1e-9:
         notes.append(f"Impact-ratio threshold set to {thr:.2f} (default {DEFAULT_THR:.2f}); "
                      f"{'fewer' if thr < DEFAULT_THR else 'more'} groups are flagged than with the default.")
+    if abs(dpd_thr - DPD_THR) > 1e-9:
+        notes.append(f"Statistical parity threshold set to {dpd_thr * 100:.0f} points (default {DPD_THR * 100:.0f}).")
+    if abs(eo_thr - EO_THR) > 1e-9:
+        notes.append(f"Threshold for the true and false positive rate gaps set to {eo_thr * 100:.0f} points "
+                     f"(default {EO_THR * 100:.0f}).")
+    if min_n != MIN_N:
+        notes.append(f"Minimum group size set to {min_n} (default {MIN_N}); smaller groups are shown but not judged.")
     if top != DEFAULT_TOP:
         notes.append(f"Top rating defined as '{top}' (default '{DEFAULT_TOP}').")
     if dept and dept != "All":
@@ -630,7 +660,8 @@ def report_markdown(results: list[DimResult], p: Prepared, thr: float, source: s
     lines += ["## Results by dimension"]
     for r in results:
         lines += ["", f"### {label(r.dim)} — {STATUS_TEXT[r.status]}", "",
-                  f"Statistical parity difference {pct(r.dpd)} · Equalized odds difference {pct(r.eod)}", "",
+                  f"Statistical parity difference {pct(r.dpd)} · Equal opportunity difference (TPR gap) {pct(r.tpr_gap)} · "
+                  f"False positive rate difference {pct(r.fpr_gap)}", "",
                   "| Group | Employees | AI top rate | Reference top rate | Disparate impact ratio | Chance? | AI − reference score | TPR | FPR |",
                   "|---|---|---|---|---|---|---|---|---|"]
         lines += [f"| {x.group} | {x.n} | {_cell(x, pct, 'selection_rate')} | {_cell(x, pct, 'mgmt_rate')} | "

@@ -63,11 +63,16 @@ The assistant uses the same library for policy questions ("Can employees appeal 
 
 ## What it shows
 
-- **Overview:** the verdict and first step, then one table with every group: how often the AI gives it a top rating, how often the reference rating does, and a status (Flagged, Watch, OK). Buttons lead to the details and the report.
-- **Details:** all fairness checks per dimension in plain words with the technical name alongside (disparate impact ratio = disparate impact ratio, top-rating gap = statistical parity difference, misses strong performers = equalized odds, rating mix = distribution check), each against its threshold; one chart of top-rating rates per group; and, folded away under "More charts and figures", the strong-performer chart, the AI − reference score gap, the rating-band mix, every figure and the disparate impact ratio for every group.
+Six pages, following the team's Review 2 build specification. A dimension bar (Gender / Age group / Region), a function filter and the top-rating choice sit above the first four and update all of them.
+
+- **Overview:** "Auditing AI recommendations by Gender · 1,000 employees · 2 groups", four KPI cards (employees audited, flags raised out of 4, lowest disparate impact ratio, largest true positive rate gap), a headline banner naming the most affected group, and a flag table: metric, value, threshold, status and groups involved for the four checks (statistical parity difference, disparate impact ratio, equal opportunity difference, false positive rate difference). Groups below the minimum size are noted, not flagged.
+- **Group comparison:** chart A, top-rating rate by group (red below the fairness line, blue within it, grey too few, amber to monitor) with the reference rating's rate alongside; chart B, disparate impact ratio by group against the threshold; and the group table with significance.
+- **Equalized odds:** a plain-language explainer, the equal opportunity and false positive rate differences, and chart C, true and false positive rates by group with counts on hover.
+- **Distribution:** chart D, a heatmap of the AI's top-rating rate by function × group (n/a under the minimum group size); chart E, the rating-band mix for the AI recommendation and the reference rating; chart F, average scores side by side.
+- **Data check:** rows loaded, audited and left out, personal columns removed, data-quality findings, group sizes, missing values per column, the audit settings, a 50-row preview and a download of the data as audited (personal columns removed).
 - **Remediation report:** an AI-drafted narrative (executive summary, findings, likely causes, actions table with owners and timing, monitoring), a rule-based report that always works, and downloads (.md report, .csv metrics).
 - **Ask the model:** a chat about the results, with suggested questions.
-- **Settings:** compare up to three dimensions, filter to one department, choose what counts as a top rating, adjust the impact-ratio threshold, pick the model, and optionally use your own OpenRouter key.
+- **Settings:** compare up to three dimensions, filter to one department, choose what counts as a top rating and where the reference rating comes from, adjust all four thresholds with sliders (disparate impact ratio, statistical parity difference, equal opportunity and false positive rate differences, minimum group size) or reset them to the charter defaults, and pick the model.
 
 ## AI guardrails
 
@@ -226,8 +231,9 @@ Metric names and definitions follow **IBM AI Fairness 360 (AIF360)** and **Micro
 |---|---|---|---|---|
 | Disparate impact ratio | Group's top-rating rate ÷ highest group's rate | `disparate_impact` | `demographic_parity_ratio` | Flag below 0.80 (four-fifths rule) |
 | Statistical parity difference | Highest minus lowest top-rating rate | `statistical_parity_difference` | `demographic_parity_difference` | Flag above 10 points |
-| Equal opportunity difference | Gap in true positive rates (strong performers the AI also recommends) | `equal_opportunity_difference` | `true_positive_rate_difference` | Flag above 10 points |
-| Equalized odds difference | Larger of the true and false positive rate gaps | — (AIF360 reports `average_odds_difference`, the mean of the two) | `equalized_odds_difference` | Flag above 10 points |
+| Equal opportunity difference | Gap in true positive rates (strong performers the AI also recommends) | `equal_opportunity_difference` | `true_positive_rate` by group (MetricFrame), max − min | Flag above 10 points |
+| False positive rate difference | Gap in false positive rates (others the AI still recommends) | false positive rate by group (`ClassificationMetric`), compared across groups | `false_positive_rate` by group (MetricFrame), max − min | Flag above 10 points |
+| Equalized odds | Holds when both rate gaps are within the threshold | `average_odds_difference` reports the mean of the two | `equalized_odds_difference` is the larger of the two | Shown through the two checks above |
 
 The dashboard compares the best- and worst-treated groups (Fairlearn's convention). AIF360 compares a named privileged and unprivileged pair; for two groups the results agree.
 

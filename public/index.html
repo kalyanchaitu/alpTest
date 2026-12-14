@@ -23,7 +23,10 @@
     <div class="nav-label">Audit</div>
     <div class="nav" id="nav">
       <a href="#overview" data-view="overview" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.8"/><rect x="11" y="3" width="6" height="6" rx="1.8"/><rect x="3" y="11" width="6" height="6" rx="1.8"/><rect x="11" y="11" width="6" height="6" rx="1.8"/></svg><span>Overview</span></a>
-      <a href="#groups" data-view="groups" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5"/></svg><span>Demographic fairness</span></a>
+      <a href="#groups" data-view="groups" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5"/></svg><span>Group comparison</span></a>
+      <a href="#odds" data-view="odds" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><circle cx="7" cy="10" r="4"/><circle cx="13" cy="10" r="4"/></svg><span>Equalized odds</span></a>
+      <a href="#distribution" data-view="distribution" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M3 8h14M3 13h14M8 3v14M13 3v14"/></svg><span>Distribution</span></a>
+      <a href="#datacheck" data-view="datacheck" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M3 5h14M3 10h9M3 15h6"/><path d="m12.5 14.5 2 2 3.5-4"/></svg><span>Data check</span></a>
       <a href="#report" data-view="report" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M5 2.5h7l3.5 3.5v11.5h-10.5z"/><path d="M8 10h5M8 13h5"/></svg><span>Remediation report</span></a>
     </div>
     <p class="nav-hint" id="nav-hint">Upload ratings or try the sample to open these pages.</p>
@@ -113,25 +116,25 @@
               </article>
               <article class="m-card">
                 <svg class="m-ico" viewBox="0 0 48 32" aria-hidden="true"><circle cx="9" cy="16" r="5" class="i-a"/><circle cx="24" cy="16" r="5" class="i-a"/><circle cx="39" cy="16" r="5" class="i-o"/></svg>
-                <h3>Equalized odds difference</h3>
-                <p>Does the AI overlook people the reference rates highly, more in some groups than others?</p>
-                <span class="m-meta">Includes equal opportunity difference · flag above 10 points</span>
+                <h3>Equal opportunity difference</h3>
+                <p>Does the AI overlook strong performers (by the reference rating) more in some groups than others?</p>
+                <span class="m-meta">True positive rate gap · flag above 10 points</span>
               </article>
               <article class="m-card">
-                <svg class="m-ico" viewBox="0 0 48 32" aria-hidden="true"><rect x="2" y="6" width="28" height="7" rx="2" class="i-a"/><rect x="2" y="15" width="38" height="7" rx="2" class="i-r"/><path d="M2 28h44" class="i-l"/></svg>
-                <h3>Mean score difference</h3>
-                <p>Is a gap caused by the AI, or does the independent reference show it too?</p>
-                <span class="m-meta">AI vs reference score, plus rating distribution</span>
+                <svg class="m-ico" viewBox="0 0 48 32" aria-hidden="true"><circle cx="9" cy="16" r="5" class="i-o"/><circle cx="24" cy="16" r="5" class="i-a"/><circle cx="39" cy="16" r="5" class="i-a"/></svg>
+                <h3>False positive rate difference</h3>
+                <p>Does the AI hand top ratings to people the reference doesn't rate highly, more in some groups?</p>
+                <span class="m-meta">False positive rate gap · flag above 10 points</span>
               </article>
             </div>
-            <p class="lp-note">Every gap is tested for chance (Fisher's exact test). Groups under 30 people aren't judged and groups under 10 are hidden.</p>
+            <p class="lp-note">Equalized odds holds when both rate gaps are within the threshold. Every gap is tested for chance (Fisher's exact test), and you also get a function heatmap, rating distribution and average score comparison. Groups under 30 people aren't judged and groups under 10 are hidden; every threshold is adjustable.</p>
           </section>
 
           <section class="lp-sec" aria-labelledby="lp-how">
             <h2 id="lp-how">How it works</h2>
             <ol class="lp-steps">
               <li><span class="st-n">1</span><div><h3>Upload the ratings</h3><p>One row per employee: the AI recommendation, the reference rating, and gender, age group or region. Names and IDs are stripped before anything is sent.</p></div></li>
-              <li><span class="st-n">2</span><div><h3>See where groups differ</h3><p>A verdict, one table of every group, and the four checks with charts, each marked against its threshold.</p></div></li>
+              <li><span class="st-n">2</span><div><h3>See where groups differ</h3><p>A headline and four fairness checks per dimension, then group comparison, equalized odds, distribution and data check pages.</p></div></li>
               <li><span class="st-n">3</span><div><h3>Act on the report</h3><p>Prioritised actions with owners, deadlines and success criteria, a follow-up audit date and reviewer sign-off. Drafted with AI and checked by guardrails.</p></div></li>
             </ol>
           </section>
@@ -158,44 +161,78 @@
         </div>
       </section>
 
+      <div class="controls" id="ctl-bar" hidden>
+        <div class="seg" role="tablist" id="dim-tabs" aria-label="Demographic dimension"></div>
+        <div class="ctl-right">
+          <label class="ctl" id="dept-ctl">Function <select id="dept-select"></select></label>
+          <label class="ctl">Top rating means <select id="top-select"></select></label>
+        </div>
+      </div>
+
       <section id="view-overview" class="view" hidden>
-        <div class="verdict" id="verdict"></div>
+        <p class="ov-line" id="ov-line"></p>
         <div id="notices"></div>
         <div class="kpis ov-kpis" id="ov-kpis"></div>
-        <div class="card simple-card">
-          <div class="card-head"><h2>Every group at a glance</h2></div>
-          <div id="simple-table"></div>
-          <div class="row simple-actions">
-            <button type="button" class="btn" id="see-details">See demographic fairness</button>
-            <button type="button" class="btn primary" id="simple-report">Generate report</button>
+        <div class="banner" id="ov-banner"></div>
+        <div class="card">
+          <div class="card-head"><div><h2>Fairness checks</h2><p class="card-sub">Four checks for the selected dimension, each against its threshold.</p></div>
+            <button type="button" class="btn ghost sm" id="thr-edit">Change thresholds</button></div>
+          <div id="flag-table"></div>
+          <p class="hint">A flag signals a disparity to investigate, not proof of discrimination.</p>
+          <div id="ov-small"></div>
+        </div>
+        <div class="row simple-actions">
+          <button type="button" class="btn" id="see-details">See group comparison</button>
+          <button type="button" class="btn primary" id="simple-report">Generate report</button>
+        </div>
+      </section>
+
+      <section id="view-groups" class="view" hidden>
+        <div class="grid2 wide-left">
+          <div class="card">
+            <div class="card-head"><div><h2>A · Top-rating rate by group</h2><p class="card-sub" id="readout"></p></div></div>
+            <div id="dim-chart"></div>
           </div>
+          <div class="card">
+            <div class="card-head"><div><h2>B · Disparate impact ratio</h2><p class="card-sub" id="di-sub"></p></div></div>
+            <div id="di-chart"></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h2>Group-level detail</h2></div>
+          <div id="dim-table"></div>
+          <p class="hint">Red: below the fairness threshold. Blue: within it. Grey: too few people to judge.</p>
+        </div>
+      </section>
+
+      <section id="view-odds" class="view" hidden>
+        <div class="info-box" id="odds-explain"></div>
+        <div class="kpis two" id="odds-metrics"></div>
+        <div class="card" id="p-odds"></div>
+      </section>
+
+      <section id="view-distribution" class="view" hidden>
+        <div class="card" id="p-heat"></div>
+        <div class="card" id="p-mix"></div>
+        <div class="card" id="p-scores"></div>
+      </section>
+
+      <section id="view-datacheck" class="view" hidden>
+        <div class="kpis" id="dc-kpis"></div>
+        <div id="dc-quality"></div>
+        <div class="grid2">
+          <div class="card"><div class="card-head"><h2>Group sizes</h2></div><div id="dc-groups"></div></div>
+          <div class="card"><div class="card-head"><h2>Missing values per column</h2></div><div id="dc-missing"></div></div>
         </div>
         <div class="card">
           <div class="card-head"><h2>Audit settings</h2><button type="button" class="btn ghost sm" id="config-edit">Change</button></div>
           <div id="ov-config"></div>
         </div>
-      </section>
-
-      <section id="view-groups" class="view" hidden>
-        <div class="controls">
-          <div class="seg" role="tablist" id="dim-tabs" aria-label="Dimension"></div>
-          <label class="ctl">Top rating means <select id="top-select"></select></label>
-        </div>
-        <div class="kpis" id="dim-metrics"></div>
         <div class="card">
-          <div class="card-head"><div><h2>Top-rating rate by group</h2><p class="card-sub" id="readout"></p></div></div>
-          <div id="dim-chart"></div>
+          <div class="card-head"><div><h2>Data preview</h2><p class="card-sub" id="dc-prev-sub"></p></div>
+            <button type="button" class="btn sm" id="dc-download">Download data as audited</button></div>
+          <div id="dc-preview"></div>
         </div>
-        <div class="card" id="p-scores"></div>
-        <div class="card">
-          <div class="card-head"><h2>Group-level detail</h2></div>
-          <div id="dim-table"></div>
-        </div>
-        <details class="card more">
-          <summary><h2>More checks</h2><span class="muted small">Equalized odds, equal opportunity and rating distribution</span></summary>
-          <div class="card" id="p-odds"></div>
-          <div class="card" id="p-mix"></div>
-        </details>
       </section>
 
       <section id="view-report" class="view" hidden>
@@ -261,10 +298,17 @@
     <fieldset><legend>Top rating means</legend><div id="top-opts" class="checks"></div></fieldset>
     <fieldset><legend>Reference rating comes from</legend><div id="ref-opts" class="checks"></div>
       <p class="hint">Either way it must be made without seeing the AI recommendation. This changes the wording and caveats, not the figures.</p></fieldset>
-    <fieldset>
-      <legend><label for="thr">Flag groups below this disparate impact ratio</label></legend>
+    <fieldset id="thr-set">
+      <legend>Thresholds <button type="button" class="link-btn" id="thr-reset">Reset to charter defaults</button></legend>
+      <label class="rlab" for="thr">Disparate impact ratio: flag below</label>
       <div class="range"><input type="range" id="thr" min="0.5" max="0.95" step="0.05" value="0.8"><output id="thr-out">0.80</output></div>
-      <p class="hint">0.80 is the four-fifths rule used in employment practice.</p>
+      <label class="rlab" for="par">Statistical parity difference: flag above</label>
+      <div class="range"><input type="range" id="par" min="1" max="30" step="1" value="10"><output id="par-out">10 pts</output></div>
+      <label class="rlab" for="eo">Equal opportunity and false positive rate differences: flag above</label>
+      <div class="range"><input type="range" id="eo" min="1" max="30" step="1" value="10"><output id="eo-out">10 pts</output></div>
+      <label class="rlab" for="minn">Minimum group size to judge</label>
+      <div class="range"><input type="range" id="minn" min="10" max="100" step="5" value="30"><output id="minn-out">30</output></div>
+      <p class="hint">Charter defaults: 0.80 (four-fifths rule), 10 points, 10 points, 30 people. Thresholds are proposals for faculty input.</p>
     </fieldset>
     <fieldset>
       <legend><label for="model">AI model</label></legend>

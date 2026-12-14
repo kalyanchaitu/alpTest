@@ -28,7 +28,7 @@ from dataclasses import dataclass
 import pandas as pd
 
 import audit
-from audit import MIN_N, STATUS_TEXT, label
+from audit import STATUS_TEXT, label
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_MODEL = "nvidia/nemotron-3.5-lightning:free"
@@ -47,7 +47,8 @@ Rules:
 - When you cite a number, copy it exactly as written in the data (e.g. "36.6%", "0.75", "-3.3 pts").
 - Name the groups exactly as they appear in the data.
 - Name the metrics as IBM AI Fairness 360 and Fairlearn do: "disparate impact ratio", "statistical parity
-  difference", "equal opportunity difference" and "equalized odds difference". Explain each in plain words the
+  difference", "equal opportunity difference" (true positive rate gap) and "false positive rate difference";
+  equalized odds holds only when both rate gaps are within the threshold. Explain each in plain words the
   first time you use it.
 - Call the AI's output the "AI recommendation" and the benchmark the "reference rating" (say once what it is, using
   reference_source). Do not call the AI's output a decision.
@@ -64,7 +65,7 @@ Use exactly these sections:
 ## Executive summary
 (3-4 sentences: is the AI rating tool fair, which groups are affected, how serious)
 ## Key findings
-(one short paragraph per affected dimension, citing the disparate impact ratio, top-rating rates, equalized odds and score gap,
+(one short paragraph per affected dimension, citing the disparate impact ratio, top-rating rates, equal opportunity and false positive rate differences and score gap,
 ending with a line "Evidence:" that gives the disparate impact ratio against its threshold, the p_value and the group sizes
 (employees), copied from the data)
 ## Likely causes to investigate
@@ -111,7 +112,7 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
                 groups.append({"group": str(g.group), "employees": f"fewer than {audit.MIN_SHOW}",
                                "figures": "hidden to protect individuals"})
                 continue
-            row = {"group": str(g.group), "employees": int(g.n), "low_sample": bool(g.n < MIN_N),
+            row = {"group": str(g.group), "employees": int(g.n), "low_sample": bool(g.n < p.min_n),
                    "ai_recommendation_top_rate": audit.pct(g.selection_rate), "disparate_impact_ratio": audit.r2(g.impact_ratio),
                    "status": STATUS_TEXT[g.status]}
             if g.group != r.reference:
@@ -125,9 +126,10 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
                            ai_minus_reference_score=audit.pts(g.score_gap))
             groups.append(row)
         dims.append({"dimension": label(r.dim), "status": STATUS_TEXT[r.status], "comparison_group": r.reference,
-                     "statistical_parity_above_threshold": bool(r.dpd > audit.DPD_THR),
-                     "equalized_odds_above_threshold": bool(r.eod is not None and r.eod > audit.EO_THR),
-                     "statistical_parity_difference": audit.pct(r.dpd), "equalized_odds_difference": audit.pct(r.eod),
+                     "statistical_parity_above_threshold": bool(r.dpd > p.dpd_thr),
+                     "equal_opportunity_above_threshold": bool(r.tpr_gap is not None and r.tpr_gap > p.eo_thr),
+                     "false_positive_rate_difference_above_threshold": bool(r.fpr_gap is not None and r.fpr_gap > p.eo_thr),
+                     "statistical_parity_difference": audit.pct(r.dpd), "false_positive_rate_difference": audit.pct(r.fpr_gap),
                      "equal_opportunity_difference": audit.pct(r.tpr_gap),
                      "groups": groups})
     return {
@@ -135,9 +137,9 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
         "employees": len(p.df),
         "top_rating_definition": p.top_label,
         "disparate_impact_ratio_threshold": f"{thr:.2f}",
-        "statistical_parity_difference_threshold": f"{audit.DPD_THR * 100:.0f} percentage points",
-        "equalized_odds_threshold": f"{audit.EO_THR * 100:.0f} points",
-        "minimum_group_size": MIN_N,
+        "statistical_parity_difference_threshold": f"{p.dpd_thr * 100:.0f} percentage points",
+        "equal_opportunity_and_false_positive_rate_threshold": f"{p.eo_thr * 100:.0f} points",
+        "minimum_group_size": p.min_n,
         "reference_source": audit.REF_SOURCES[p.ref_source]["label"] if p.has_truth else "none provided",
         "ai_recommendation_top_rate_overall": audit.pct(p.df["decision"].mean()),
         "reference_top_rate_overall": audit.pct(p.df["qualified"].mean()) if p.has_truth else None,

@@ -217,8 +217,9 @@ def test_wording_uses_ai_recommendation():
 def test_every_dimension_reports_all_metric_flags():
     _, d = call({})
     f = {x["dim"]: x["flags"] for x in d["dims"]}
-    assert f["gender"] == {"impact_ratio": True, "parity": True, "equalised_odds": True}
-    assert f["region"] == {"impact_ratio": False, "parity": False, "equalised_odds": True}   # East: 0.81, 8.4%, 12.7%
+    assert f["gender"] == {'impact_ratio': True, 'parity': True, 'tpr': True, 'fpr': False, 'equalised_odds': True}
+    assert f["region"] == {'impact_ratio': False, 'parity': False, 'tpr': True, 'fpr': False, 'equalised_odds': True}   # East: 0.81, 8.4%; TPR gap 12.7%
+    assert all(set(x) == {"impact_ratio", "parity", "tpr", "fpr", "equalised_odds"} for x in f.values())
     t = d["options"]["thresholds"]
     assert t["parity"] == 0.10 and t["equalised_odds"] == 0.10 and t["impact_ratio"] == 0.8
     assert d["payload"]["statistical_parity_difference_threshold"] == "10 percentage points"
@@ -233,3 +234,26 @@ def test_parity_gap_alone_gets_a_watch_recommendation():
     assert r.dpd > 0.10 and r.worst_di >= 0.7
     recs = audit.recommendations([r], 0.7, p)
     assert any("statistical parity difference" in x.title for x in recs) or any(x.title.startswith("Watch") for x in recs)
+
+
+def test_adjustable_thresholds_change_flags_and_are_noted():
+    _, d = call({"parity_thr": 0.2, "eo_thr": 0.3, "min_n": 50})
+    g = next(x for x in d["dims"] if x["dim"] == "gender")["flags"]
+    assert g["parity"] is False and g["tpr"] is False and g["impact_ratio"] is True
+    assert d["settings"]["parity_thr"] == 0.2 and d["settings"]["min_n"] == 50
+    assert len(d["settings_notes"]) == 3
+
+
+def test_threshold_limits_are_validated():
+    for bad in ({"parity_thr": 0.5}, {"eo_thr": 0}, {"min_n": 5}, {"min_n": "x"}):
+        status, d = call(bad)
+        assert status == 400, bad
+
+
+def test_heatmap_and_data_check():
+    _, d = call({})
+    h = next(x for x in d["dims"] if x["dim"] == "gender")["heatmap"]
+    assert h["rows"] and h["cols"] and all(c["rate"] is None or c["n"] >= h["min_n"] for c in h["cells"].values())
+    dc = d["data_check"]
+    assert dc["rows_loaded"] == 1000 and dc["rows_used"] == 1000
+    assert not any(c["name"].lower() in ("employee_id", "name") for c in dc["columns"])

@@ -123,6 +123,16 @@ def run_audit(body: dict) -> dict:
         raise ApiError("The threshold must be a number.")
     if not 0.5 <= thr <= 0.95:
         raise ApiError("The threshold must be between 0.50 and 0.95.")
+    try:
+        dpd_thr = float(body.get("parity_thr", audit.DPD_THR))
+        eo_thr = float(body.get("eo_thr", audit.EO_THR))
+        min_n = int(body.get("min_n", audit.MIN_N))
+    except (TypeError, ValueError):
+        raise ApiError("Thresholds must be numbers.")
+    if not 0.0 < dpd_thr <= 0.30 or not 0.0 < eo_thr <= 0.30:
+        raise ApiError("The parity and equalized odds gap limits must be between 1 and 30 points.")
+    if not 10 <= min_n <= 100:
+        raise ApiError("The minimum group size must be between 10 and 100.")
 
     candidates = audit.candidate_dims(raw)
     dept_col = next((c for c in raw.columns if c.strip().lower() in ("department", "function")), None)
@@ -145,6 +155,7 @@ def run_audit(body: dict) -> dict:
         p = audit.prepare(raw, dims, top, ref_source)
     except ValueError as e:
         raise ApiError(str(e))
+    p.min_n, p.dpd_thr, p.eo_thr = min_n, dpd_thr, eo_thr
 
     # Checks the browser ran before it removed identifier columns (e.g. duplicate employee IDs).
     checks = body.get("checks") or {}
@@ -159,17 +170,17 @@ def run_audit(body: dict) -> dict:
     removed = [str(c)[:60] for c in (checks.get("removed_columns") or [])][:30]
     removed += [c for c in raw.columns if audit.is_personal(c) and c not in removed]   # e.g. the sample's IDs
 
-    notes = audit.settings_notes(thr, top, dept, p.dims, default_dims, ref_source)
+    notes = audit.settings_notes(thr, top, dept, p.dims, default_dims, ref_source, dpd_thr, eo_thr, min_n)
     results = [audit.analyse(p, d, thr) for d in p.dims]
     recs = audit.recommendations(results, thr, p)
     payload = llm_report.build_payload(results, p, thr, source, notes)
     worst = min(results, key=lambda r: r.worst_di)
 
     hidden_cols = ["selected", "mgmt_top", "selection_rate", "mgmt_rate", "impact_ratio", "ai_avg", "mgmt_avg",
-                   "score_gap", "tpr", "fpr", "p_value", "significant", "evidence"]
+                   "score_gap", "tpr", "fpr", "p_value", "significant", "evidence", "tp", "fn", "fp", "tn"]
     dims_out = []
     for r in results:
-        groups = r.groups.drop(columns=["tp", "fn", "fp", "tn"], errors="ignore").copy()
+        groups = r.groups.copy()
         small = groups["suppressed"].astype(bool)
         for c in hidden_cols:
             if c in groups:
@@ -185,9 +196,22 @@ def run_audit(body: dict) -> dict:
             "dim": r.dim, "label": audit.label(r.dim), "status": r.status, "status_text": audit.STATUS_TEXT[r.status],
             "reference": r.reference, "dpd": r.dpd, "eod": r.eod, "tpr_gap": r.tpr_gap, "fpr_gap": r.fpr_gap,
             "worst_group": r.worst_group, "worst_di": r.worst_di,
-            "flags": {"impact_ratio": r.worst_di < thr, "parity": r.dpd > audit.DPD_THR,
-                      "equalised_odds": r.eod is not None and r.eod > audit.EO_THR},
-            "groups": groups.to_dict(orient="records"), "distribution": dist})
+            "flags": {"impact_ratio": r.worst_di < thr, "parity": r.dpd > dpd_thr,
+                      "tpr": r.tpr_gap is not None and r.tpr_gap > eo_thr,
+                      "fpr": r.fpr_gap is not None and r.fpr_gap > eo_thr,
+                      "equalised_odds": r.eod is not None and r.eod > eo_thr},
+            "groups": groups.to_dict(orient="records"), "distribution": dist,
+            "heatmap": audit.function_heatmap(p, r.dim) if dept == "All" else None})
+
+    visible_cols = [c for c in raw.columns if not audit.is_personal(c)]
+    data_check = {
+        "rows_loaded": int(len(raw)), "rows_used": int(len(p.df)), "rows_excluded": int(p.excluded),
+        "columns": [{"name": str(c), "missing": int(raw[c].isna().sum() + (raw[c].astype(str).str.strip() == "").sum())}
+                    for c in visible_cols][:40],
+        "group_sizes": [{"dim": r.dim, "label": audit.label(r.dim),
+                         "groups": [{"group": str(g.group), "n": int(g.n), "small": bool(g.n < min_n)}
+                                    for g in r.groups.itertuples()]} for r in results],
+    }
 
     mt = pd.concat([r.groups.assign(dimension=r.dim) for r in results])
     num_cols = ["selected", "selection_rate", "mgmt_rate", "impact_ratio", "p_value", "evidence", "ai_avg",
@@ -209,19 +233,22 @@ def run_audit(body: dict) -> dict:
                     "ref_avg": float(p.df["mgmt_score"].mean()) if p.has_scores else None,
                     "ai_top": float(p.df["decision"].mean()),
                     "ref_top": float(p.df["qualified"].mean()) if p.has_truth else None},
-        "settings": {"dims": p.dims, "top": top, "thr": thr, "dept": dept, "ref_source": ref_source},
+        "settings": {"dims": p.dims, "top": top, "thr": thr, "dept": dept, "ref_source": ref_source,
+                     "parity_thr": dpd_thr, "eo_thr": eo_thr, "min_n": min_n},
         "defaults": {"dims": default_dims, "top": audit.DEFAULT_TOP, "thr": audit.DEFAULT_THR, "dept": "All",
-                     "ref_source": audit.DEFAULT_REF},
+                     "ref_source": audit.DEFAULT_REF, "parity_thr": audit.DPD_THR, "eo_thr": audit.EO_THR,
+                     "min_n": audit.MIN_N},
+        "data_check": data_check,
         "ref_sources": {k: v["label"] for k, v in audit.REF_SOURCES.items()},
         "settings_notes": notes,
         "quality": p.quality,
         "excluded_rows": p.excluded,
         "removed_columns": removed,
         "options": {"candidates": candidates, "dept_column": dept_col, "departments": dept_values,
-                    "top_options": list(audit.TOP_BANDS), "bands": audit.BANDS, "min_n": audit.MIN_N,
+                    "top_options": list(audit.TOP_BANDS), "bands": audit.BANDS, "min_n": min_n,
                     "min_show": audit.MIN_SHOW, "alpha": audit.ALPHA,
-                    "thresholds": {"impact_ratio": thr, "monitor": 0.9, "parity": audit.DPD_THR,
-                                   "equalised_odds": audit.EO_THR}},
+                    "thresholds": {"impact_ratio": thr, "monitor": 0.9, "parity": dpd_thr,
+                                   "equalised_odds": eo_thr}},
         "has_truth": p.has_truth, "has_scores": p.has_scores, "has_bands": p.has_bands,
         "overall": {"ai_top_rate": float(p.df["decision"].mean()),
                     "mgmt_top_rate": float(p.df["qualified"].mean()) if p.has_truth else None,

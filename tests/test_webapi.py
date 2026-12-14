@@ -63,7 +63,8 @@ def test_audit_settings_and_department():
     assert status == 200
     assert d["source"].endswith("Sales only") and d["employees"] < 1000
     assert d["settings"] == {"dims": ["gender", "region"], "top": "Outstanding only", "thr": 0.75, "dept": "Sales",
-                             "ref_source": "independent"}
+                             "ref_source": "independent", "parity_thr": 0.1, "eo_thr": 0.1, "min_n": 30}
+    assert all(x["heatmap"] is None for x in d["dims"])   # one department: no function heatmap
 
 
 def test_audit_uploaded_csv_with_scores_only():

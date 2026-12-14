@@ -14,10 +14,12 @@ const BAND_VARS = { "Outstanding": "--b-out", "Exceeds Expectations": "--b-exc",
   "Needs Improvement": "--b-ni", "Unsatisfactory": "--b-uns" };
 const BAND_SHORT = { "Outstanding": "Outstanding", "Exceeds Expectations": "Exceeds", "Meets Expectations": "Meets",
   "Needs Improvement": "Needs improvement", "Unsatisfactory": "Unsatisfactory" };
-const TITLES = { overview: "Overview", groups: "Demographic fairness", report: "Remediation report" };
+const TITLES = { overview: "Overview", groups: "Group comparison", odds: "Equalized odds", distribution: "Distribution",
+  datacheck: "Data check", report: "Remediation report" };
+const ANALYSIS = new Set(["overview", "groups", "odds", "distribution"]);   // views that use the dimension bar
 const SPARK = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 2.5l1.6 4.1 4.1 1.6-4.1 1.6L10 14l-1.6-4.2-4.1-1.6 4.1-1.6zM15.5 13l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>`;
 
-const state = { loaded: false, loading: false, csv: null, name: null, dims: null, top: "Exceeds or Outstanding", thr: 0.8, dept: "All", ref: "independent",
+const state = { loaded: false, loading: false, csv: null, name: null, dims: null, top: "Exceeds or Outstanding", thr: 0.8, parity: 0.1, eo: 0.1, minN: 30, dept: "All", ref: "independent",
   data: null, view: "overview", activeDim: 0, models: null, model: null, draft: null, chat: [], busy: false, checks: null };
 let runTimer = null, runSeq = 0;
 
@@ -37,7 +39,7 @@ async function run() {
   const seq = ++runSeq, first = !state.loaded;
   if (first) { state.loading = true; skeleton(); }
   try {
-    const data = await api("audit", { csv: state.csv, name: state.name, dims: state.dims, top: state.top, thr: state.thr, dept: state.dept, ref_source: state.ref, checks: state.checks });
+    const data = await api("audit", { csv: state.csv, name: state.name, dims: state.dims, top: state.top, thr: state.thr, parity_thr: state.parity, eo_thr: state.eo, min_n: state.minN, dept: state.dept, ref_source: state.ref, checks: state.checks });
     if (seq !== runSeq) return false;
     state.data = data; state.dims = data.settings.dims; state.loaded = true;
     if (state.activeDim >= data.dims.length) state.activeDim = 0;
@@ -59,10 +61,10 @@ function toast(msg) {
   setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 250); }, 2200);
 }
 function skeleton() {
-  ["empty", "groups", "report"].forEach((v) => { $(`#view-${v}`).hidden = true; });
-  $("#view-overview").hidden = false;
-  $("#verdict").innerHTML = `<div class="sk" style="width:150px;height:26px;border-radius:99px"></div><div class="sk" style="width:70%;height:34px;margin-top:16px"></div><div class="sk" style="width:45%;height:16px;margin-top:12px"></div>`;
-  $("#simple-table").innerHTML = Array(6).fill(`<div class="sk" style="height:22px;margin:14px 0"></div>`).join("");
+  ["empty", ...Object.keys(TITLES)].forEach((v) => { $(`#view-${v}`).hidden = v !== "overview"; });
+  $("#ov-line").innerHTML = `<span class="sk" style="display:inline-block;width:55%;height:20px"></span>`;
+  $("#ov-kpis").innerHTML = Array(4).fill(`<div class="kpi"><div class="sk" style="width:60%;height:14px"></div><div class="sk" style="width:40%;height:30px;margin-top:12px"></div></div>`).join("");
+  $("#flag-table").innerHTML = Array(4).fill(`<div class="sk" style="height:22px;margin:14px 0"></div>`).join("");
   $("#top-title").textContent = "Loading…";
 }
 
@@ -71,7 +73,8 @@ function route() {
   const want = (location.hash || "#overview").slice(1);
   state.view = TITLES[want] ? want : "overview";
   const show = state.loaded ? state.view : "empty";
-  ["empty", "overview", "groups", "report"].forEach((v) => { $(`#view-${v}`).hidden = v !== show; });
+  ["empty", ...Object.keys(TITLES)].forEach((v) => { $(`#view-${v}`).hidden = v !== show; });
+  $("#ctl-bar").hidden = !(state.loaded && ANALYSIS.has(show));
   $$("#nav .nav-item").forEach((a) => { a.classList.toggle("active", state.loaded && a.dataset.view === show); a.classList.toggle("disabled", !state.loaded); a.setAttribute("aria-current", a.dataset.view === show ? "page" : "false"); });
   $("#open-settings").classList.toggle("disabled", !state.loaded);
   $("#top-actions").hidden = !state.loaded;
@@ -148,9 +151,8 @@ function renderAll() {
   $("#source-name").textContent = datasetName();
   $("#source-meta").textContent = `${state.data.employees.toLocaleString()} employees${state.data.settings.dept !== "All" ? ", " + state.data.settings.dept : ""}`;
   renderNotices();
-  renderOverview();
-  renderTabs();
-  renderGroups();
+  renderDimViews();
+  renderDataCheck();
   $("#sent-out").textContent = JSON.stringify(state.data.payload, null, 2);
   renderContext();
   renderSettings();
@@ -190,62 +192,88 @@ function shortName(dim, g) {
   return v;
 }
 
-function renderOverview() {
-  const d = state.data, list = issues(), bad = list.filter((x) => x.level === "bad"), warn = list.filter((x) => x.level === "warn");
-  const dims = joinAnd(d.dims.map((r) => label(r.dim).toLowerCase()));
-  const real = bad.filter((x) => x.g.significant);
-  const names = (xs) => joinAnd([...new Set(xs.map((x) => who(x.r.dim, x.g.group, false)))]);
-  let cls, lab, title, first = "";
-  if (real.length) {
-    cls = "bad"; lab = "Possible bias found";
-    title = `The AI recommends fewer top ratings for ${names(real)} than for other employees.`;
-    first = `hold the AI recommendations for ${names(real)} for a calibration review before ratings are final.`;
-  } else if (bad.length) {
-    cls = "warn"; lab = "Possible gap";
-    title = `The AI recommends fewer top ratings for ${names(bad)}, but this could be chance.`;
-    first = "add the next cycle's data and check again before acting.";
-  } else if (warn.length) {
-    cls = "warn"; lab = "Watch"; title = `No group is clearly treated unfairly, but ${names(warn)} are close to the line.`;
-    first = "check these groups again next cycle.";
-  } else { cls = "ok"; lab = "No bias found"; title = "The AI recommends top ratings for every group at a similar rate."; }
-  $("#verdict").innerHTML = `<span class="pill ${cls}"><span class="dot ${cls}"></span>${lab}</span><h2>${esc(title)}</h2>
-    ${first ? `<p class="v-line"><b>First step:</b> ${esc(first)}</p>` : ""}
-    <p class="v-meta">${d.employees.toLocaleString()} employees · by ${esc(dims)}${d.settings.dept !== "All" ? ` · ${esc(d.settings.dept)} only` : ""} · <button type="button" id="scope-edit">Change</button></p>`;
-  $("#scope-edit").onclick = openSettings;
-  renderOverviewCards();
-
-  // One table: every group, problems first.
-  const order = { bad: 0, warn: 1, ok: 2, small: 3 };
-  const rows = d.dims.flatMap((r, di) => r.groups.map((g) => ({ r, di, g }))).sort((a, b) =>
-    (order[a.g.status] - order[b.g.status]) || (a.di - b.di) || ((a.g.selection_rate ?? 1) - (b.g.selection_rate ?? 1)));
-  const status = (g) => g.suppressed ? ["small", "Hidden (under " + d.options.min_show + " people)"]
-    : g.status === "bad" ? ["bad", g.significant ? "Flagged" : "Flagged, could be chance"]
-    : g.status === "warn" ? ["warn", "Watch"] : g.status === "small" ? ["small", "Too few people to judge"] : ["ok", "OK"];
-  const people = (g) => g.suppressed ? `Under ${d.options.min_show}` : g.n.toLocaleString();
-  $("#simple-table").innerHTML = `<table class="data simple"><thead><tr><th>Group</th><th class="num">People</th>
-      <th class="num">AI gives a top rating</th>${d.has_truth ? `<th class="num">Reference gives a top rating</th>` : ""}<th>Status</th></tr></thead>
-    <tbody>${rows.map(({ r, di, g }) => { const [c, t] = status(g); return `<tr data-dim="${di}" class="${c}">
-      <td><b>${esc(shortName(r.dim, g.group))}</b></td><td class="num muted">${people(g)}</td><td class="num">${pct(g.selection_rate)}</td>${d.has_truth ? `<td class="num">${pct(g.mgmt_rate)}</td>` : ""}
-      <td><span class="st"><span class="dot ${c}"></span>${t}</span></td></tr>`; }).join("")}</tbody></table>
-    <p class="hint">Flagged: the AI gives this group a top rating less than ${Math.round(d.settings.thr * 100)}% as often as the best-treated group. A signal to investigate, not proof of discrimination.</p>`;
-  $$("#simple-table tr[data-dim]").forEach((tr) => tr.onclick = () => { state.activeDim = +tr.dataset.dim; renderTabs(); renderGroups(); go("groups"); });
-  renderScorecard();
+/* The four checks for one dimension, as in the build spec: parity, disparate impact, TPR gap, FPR gap. */
+function checksFor(r) {
+  const d = state.data, t = d.options.thresholds, pp = (x) => (x * 100).toFixed(0);
+  const ptsV = (x) => (x == null ? "—" : (x * 100).toFixed(1) + " pts");
+  const big = r.groups.filter((g) => g.status !== "small" && !g.suppressed);
+  const pair = (col) => {
+    const v = big.filter((g) => g[col] != null);
+    if (v.length < 2) return "—";
+    const hi = v.reduce((a, b) => (b[col] > a[col] ? b : a)), lo = v.reduce((a, b) => (b[col] < a[col] ? b : a));
+    return `${gname(hi)} vs ${gname(lo)}`;
+  };
+  const below = big.filter((g) => g.impact_ratio < t.impact_ratio);
+  const noRef = !d.has_truth;
+  return [
+    { name: "Statistical parity difference", help: "parity", value: ptsV(r.dpd), thr: `≤ ${pp(t.parity)} pts`, flag: r.flags.parity, groups: pair("selection_rate") },
+    { name: "Disparate impact ratio", help: "impact", value: r2(r.worst_di), thr: `≥ ${t.impact_ratio.toFixed(2)}`, flag: r.flags.impact_ratio,
+      warn: !r.flags.impact_ratio && r.status === "warn", groups: below.length ? below.map((g) => gname(g)).join(", ") : gname(r.worst_group) },
+    { name: "Equal opportunity difference", sub: "True positive rate gap", help: "tpr", value: noRef ? "—" : ptsV(r.tpr_gap), thr: `≤ ${pp(t.equalised_odds)} pts`,
+      flag: r.flags.tpr, na: noRef, groups: noRef ? "Needs a reference rating" : pair("tpr") },
+    { name: "False positive rate difference", sub: "False positive rate gap", help: "fpr", value: noRef ? "—" : ptsV(r.fpr_gap), thr: `≤ ${pp(t.equalised_odds)} pts`,
+      flag: r.flags.fpr, na: noRef, groups: noRef ? "Needs a reference rating" : pair("fpr") },
+  ];
 }
+const ptsOf = (x) => (x == null ? "—" : (x * 100).toFixed(1) + " pts");
 
-/* Summary cards and audit settings on the overview. */
-function renderOverviewCards() {
-  const d = state.data, a = d.averages || {}, o = d.options;
-  const groups = d.dims.flatMap((r) => r.groups);
-  const flagged = groups.filter((g) => g.status === "bad").length, watch = groups.filter((g) => g.status === "warn").length;
-  const nDept = o.dept_column ? (d.settings.dept !== "All" ? 1 : o.departments.length) : 0;
-  const sc = (v) => (v == null ? "—" : v.toFixed(1));
+function renderOverview() {
+  const d = state.data, r = d.dims[state.activeDim];
+  if (!r) return;
+  const t = d.options.thresholds;
+  $("#ov-line").innerHTML = `Auditing AI recommendations by <b>${esc(label(r.dim))}</b> · ${d.employees.toLocaleString()} employees · ${r.groups.length} groups${d.settings.dept !== "All" ? ` · ${esc(d.settings.dept)} only` : ""}`;
+  const checks = checksFor(r), live = checks.filter((c) => !c.na), nf = live.filter((c) => c.flag).length;
+  const big = r.groups.filter((g) => g.status !== "small" && !g.suppressed && g.tpr != null);
+  const tHi = big.length > 1 ? big.reduce((a, b) => (b.tpr > a.tpr ? b : a)) : null, tLo = big.length > 1 ? big.reduce((a, b) => (b.tpr < a.tpr ? b : a)) : null;
   const cards = [
-    { l: "Employees audited", v: d.employees.toLocaleString(), n: nDept ? (d.settings.dept !== "All" ? `${esc(d.settings.dept)} only` : `Across ${nDept} departments`) : "" },
-    { l: "Groups flagged", v: String(flagged), cls: flagged ? "bad" : "", n: flagged ? "Need investigation" + (watch ? `, ${watch} to watch` : "") : watch ? `${watch} to watch` : "None below the fairness line" },
-    { l: "Average AI recommendation", v: sc(a.ai_avg), n: a.ai_avg == null ? "Needs an AI score" : `Out of 100 · top rating for ${pct(a.ai_top)}` },
-    { l: "Average reference rating", v: sc(a.ref_avg), n: a.ref_avg == null ? "Needs a reference score" : `Out of 100 · top rating for ${pct(a.ref_top)}` },
+    { l: "Employees audited", v: d.employees.toLocaleString(), n: `${r.groups.length} groups by ${label(r.dim).toLowerCase()}` },
+    { l: "Flags raised", v: `${nf} of ${live.length}`, cls: nf ? "bad" : "", n: nf ? "Needs review" : "No check flagged" },
+    { l: "Lowest disparate impact ratio", v: r2(r.worst_di), cls: r.flags.impact_ratio ? "bad" : r.status === "warn" ? "warn" : "", n: esc(gname(r.worst_group)) },
+    { l: "Largest true positive rate gap", v: d.has_truth ? ptsOf(r.tpr_gap) : "—", cls: r.flags.tpr ? "bad" : "",
+      n: d.has_truth && tHi ? `${esc(gname(tHi))} vs ${esc(gname(tLo))}` : "Needs a reference rating" },
   ];
   $("#ov-kpis").innerHTML = cards.map((c) => `<div class="kpi"><div class="k-label">${c.l}</div><div class="k-value${c.cls ? " " + c.cls : ""}">${c.v}</div><div class="k-note">${c.n}</div></div>`).join("");
+
+  // Headline banner: one sentence about the most affected group.
+  const worst = r.groups.find((g) => g.group === r.worst_group), ref = r.groups.find((g) => g.group === r.reference);
+  let cls = "ok", text;
+  if (r.flags.impact_ratio && worst) {
+    cls = "bad";
+    text = `<b>${esc(who(r.dim, worst.group))}</b> receive top ratings at <b>${r2(worst.impact_ratio)}×</b> the rate of ${esc(who(r.dim, ref.group, false))} (below the ${t.impact_ratio.toFixed(2)} threshold).`;
+    if (d.has_truth && worst.tpr != null && ref.tpr != null) text += ` Among strong performers (by the reference rating), the AI recommends ${pct(worst.tpr)} of ${esc(who(r.dim, worst.group, false))} for a top rating vs ${pct(ref.tpr)} of ${esc(who(r.dim, ref.group, false))}.`;
+    if (!worst.significant && worst.p_value != null) text += ` The gap could be chance (${pv(worst)}).`;
+  } else if (nf) {
+    cls = "warn";
+    text = `No group falls below the ${t.impact_ratio.toFixed(2)} disparate impact threshold, but ${joinAnd(live.filter((c) => c.flag).map((c) => c.name.toLowerCase()))} ${nf > 1 ? "are" : "is"} above ${nf > 1 ? "their thresholds" : "its threshold"}.`;
+  } else {
+    text = `No check is flagged for ${label(r.dim).toLowerCase()}: every group gets top ratings at a similar rate${d.has_truth ? ", and strong performers are recognised alike" : ""}.`;
+  }
+  $("#ov-banner").className = `banner ${cls}`;
+  $("#ov-banner").innerHTML = `<span class="b-icon" aria-hidden="true">${cls === "ok" ? "✓" : "!"}</span><p>${text}</p>`;
+
+  // Flag table.
+  const st = (c) => c.na ? ["small", "Not computed"] : c.flag ? ["bad", "Flag"] : c.warn ? ["warn", "Monitor"] : ["okb", "OK"];
+  $("#flag-table").innerHTML = `<table class="data flags"><thead><tr><th>Metric</th><th class="num">Value</th><th class="num">Threshold</th><th>Status</th><th>Groups involved</th></tr></thead>
+    <tbody>${checks.map((c) => { const [k, l] = st(c); return `<tr class="${k}"><td><b>${c.name}</b> ${info(c.help)}${c.sub ? `<div class="muted small">${c.sub}</div>` : ""}</td>
+      <td class="num">${c.value}</td><td class="num muted">${c.thr}</td><td><span class="st"><span class="dot ${k}"></span>${l}</span></td><td>${esc(c.groups)}</td></tr>`; }).join("")}</tbody></table>`;
+  const small = r.groups.filter((g) => g.status === "small");
+  $("#ov-small").innerHTML = small.length ? `<div class="note-box warn-note">${small.map((g) => g.suppressed
+      ? `${esc(gname(g))} has fewer than ${d.options.min_show} people: figures hidden to protect individuals.`
+      : `${esc(gname(g))} (n = ${g.n}) is below the minimum group size of ${d.options.min_n}: shown in charts, not flagged.`).join("<br>")}</div>` : "";
+}
+
+/* Re-render everything that depends on the selected dimension. */
+function renderDimViews() { renderTabs(); renderControls(); renderOverview(); renderGroups(); renderOdds(); renderDist(); }
+function renderControls() {
+  const d = state.data, o = d.options;
+  $("#top-select").innerHTML = o.top_options.map((v) => `<option ${v === d.settings.top ? "selected" : ""}>${esc(v)}</option>`).join("");
+  $("#dept-ctl").hidden = !o.dept_column;
+  if (o.dept_column) $("#dept-select").innerHTML = ["All", ...o.departments].map((v) => `<option value="${esc(v)}" ${v === d.settings.dept ? "selected" : ""}>${v === "All" ? "All functions" : esc(v)}</option>`).join("");
+}
+
+/* Audit settings, shown on the Data check page. */
+function renderConfig() {
+  const d = state.data, o = d.options;
   const t = o.thresholds, pp = (x) => (x * 100).toFixed(0);
   const rows = [
     ["AI decision source", "AI recommendation (the rating the AI tool recommends)"],
@@ -254,7 +282,7 @@ function renderOverviewCards() {
     ["Top rating means", esc(d.settings.top)],
     ["Groups compared", esc(joinAnd(d.dims.map((r) => label(r.dim))))],
     ["Departments", d.settings.dept === "All" ? "All" : esc(d.settings.dept)],
-    ["Fairness thresholds", `Disparate impact ratio ${d.settings.thr.toFixed(2)} (four-fifths rule) · statistical parity difference ${pp(t.parity)} points · equalized odds ${pp(t.equalised_odds)} points`],
+    ["Fairness thresholds", `Disparate impact ratio ${d.settings.thr.toFixed(2)} (four-fifths rule) · statistical parity difference ${pp(t.parity)} points · equal opportunity and false positive rate differences ${pp(t.equalised_odds)} points`],
     ["Small groups", `Fewer than ${o.min_n} people: not judged · fewer than ${o.min_show}: hidden`],
   ];
   $("#ov-config").innerHTML = `<table class="data config"><tbody>${rows.map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join("")}</tbody></table>`;
@@ -324,31 +352,75 @@ function renderGroups() {
   const ref = r.groups.find((x) => x.group === r.reference), flagged = r.groups.filter((g) => g.status === "bad");
   const chance = flagged.filter((g) => !g.significant);
   $("#readout").textContent = flagged.length
-    ? `${joinAnd(flagged.map((g) => who(r.dim, g.group)))} fall left of the dashed line: the AI recommends them for a top rating less than ${Math.round(d.settings.thr * 100)}% as often as ${who(r.dim, ref.group, false)}.${chance.length ? ` For ${joinAnd(chance.map((g) => g.group))} the gap could be chance.` : ""} This is a signal to investigate, not proof of discrimination.`
-    : `Every group is right of the dashed line, so no group fails the four-fifths test for ${label(r.dim).toLowerCase()}.`;
-  $("#dim-chart").innerHTML = `<div class="chart">${chartRates(r, 1000, true)}</div>${hiddenNote(r)}`;
-  const pool = r.groups.filter((x) => x.n >= d.options.min_n && !x.suppressed);
-  const lo = d.has_scores && (pool.length ? pool : visible(r)).reduce((a, b) => (b.score_gap < a.score_gap ? b : a));
-  const t = d.options.thresholds, pp = (x) => (x * 100).toFixed(0);
-  const irNote = r.status === "bad" ? `below ${t.impact_ratio.toFixed(2)}` : r.status === "warn" ? `monitor, below ${t.monitor.toFixed(2)}` : "within threshold";
-  const ptsV = (x) => (x == null ? "—" : (x * 100).toFixed(1) + " pts");
-  const tiles = [
-    { l: "Statistical parity difference", v: ptsV(r.dpd), cls: r.flags.parity ? "bad" : "ok",
-      n: `<span class="dot ${r.flags.parity ? "bad" : "ok"}"></span> Gap in top-rating rates. Threshold ${pp(t.parity)} points` },
-    { l: "Disparate impact ratio", v: r2(r.worst_di), cls: r.status === "bad" ? "bad" : r.status === "warn" ? "warn" : "ok",
-      n: `<span class="dot ${r.status}"></span> ${esc(gname(r.worst_group))}: ${irNote}. Four-fifths threshold ${t.impact_ratio.toFixed(2)}` },
-    { l: "Equalized odds difference", v: d.has_truth ? ptsV(r.eod) : "—", cls: !d.has_truth ? "" : r.flags.equalised_odds ? "bad" : "ok",
-      n: !d.has_truth ? "Needs a reference rating"
-        : `<span class="dot ${r.flags.equalised_odds ? "bad" : "ok"}"></span> Largest gap in true or false positive rate. Threshold ${pp(t.equalised_odds)} points` },
-    { l: "Mean score difference (lowest)", v: lo ? pts(lo.score_gap) : "—", n: lo ? `${esc(gname(lo))}: AI minus reference, 0–100 score` : "Needs both scores" },
-  ];
-  $("#dim-metrics").innerHTML = tiles.map((t) => `<div class="kpi"><div class="k-label">${t.l}</div><div class="k-value${t.cls ? " " + t.cls : ""}">${t.v}</div><div class="k-note">${t.n}</div></div>`).join("");
-  $("#p-scores").innerHTML = `<div class="chart">${chartScores(r, 1000)}</div>`;
-  $("#top-select").innerHTML = d.options.top_options.map((o) => `<option ${o === d.settings.top ? "selected" : ""}>${esc(o)}</option>`).join("");
-  $("#p-odds").innerHTML = `<div class="chart">${chartOdds(r, 1000)}</div>`;
-  $("#p-mix").innerHTML = `<div class="chart">${chartMix(r, 1000)}</div>`;
+    ? `${joinAnd(flagged.map((g) => who(r.dim, g.group)))} fall left of the dashed line: the AI recommends them for a top rating less than ${Math.round(d.settings.thr * 100)}% as often as ${who(r.dim, ref.group, false)}.${chance.length ? ` For ${joinAnd(chance.map((g) => gname(g)))} the gap could be chance.` : ""}`
+    : `Every group is right of the dashed line: no group fails the four-fifths test for ${label(r.dim).toLowerCase()}.`;
+  $("#dim-chart").innerHTML = `<div class="chart">${chartRates(r, 640)}</div>${hiddenNote(r)}`;
+  $("#di-sub").textContent = `Each group's top-rating rate divided by ${who(r.dim, ref.group, false)}'s, the most-favoured group.`;
+  $("#di-chart").innerHTML = `<div class="chart">${chartDI(r, 480)}</div>`;
   $("#dim-table").innerHTML = `<div class="table-wrap">${tableDim(r)}</div>`;
-  renderMatrix();
+}
+
+function renderOdds() {
+  const d = state.data, r = d.dims[state.activeDim];
+  if (!r) return;
+  const src = (d.ref_sources || {})[d.settings.ref_source] || "the reference rating";
+  $("#odds-explain").innerHTML = `<p><b>True positive rate:</b> of the employees the reference rating (${esc(src.toLowerCase())}) rates as strong performers, how many does the AI also recommend for a top rating? A lower rate means the AI misses deserving people in that group. <b>False positive rate:</b> of the others, how many does the AI recommend for a top rating anyway? Equalized odds holds when both rates are similar across groups.</p>`;
+  const c = checksFor(r).slice(2), st = (x) => x.na ? "" : x.flag ? "bad" : "";
+  $("#odds-metrics").innerHTML = c.map((x) => `<div class="kpi"><div class="k-label">${x.name} ${info(x.help)}</div><div class="k-value ${st(x)}">${x.value}</div>
+    <div class="k-note">${x.na ? x.groups : `<span class="dot ${x.flag ? "bad" : "okb"}"></span> ${esc(x.groups)}. Threshold ${x.thr}`}</div></div>`).join("");
+  $("#p-odds").innerHTML = `<div class="chart">${chartOdds(r, 1000)}</div>`;
+}
+
+function renderDist() {
+  const d = state.data, r = d.dims[state.activeDim];
+  if (!r) return;
+  $("#p-heat").innerHTML = chartHeat(r);
+  $("#p-mix").innerHTML = `<div class="chart">${chartMix(r, 1000)}</div>`;
+  $("#p-scores").innerHTML = `<div class="chart">${chartScores(r, 1000)}</div>`;
+}
+
+/* Data check: what was loaded, what was left out and why, group sizes, missing values, a preview. */
+function renderDataCheck() {
+  const d = state.data, dc = d.data_check || {}, removed = d.removed_columns || [];
+  const cards = [
+    { l: "Rows loaded", v: (dc.rows_loaded ?? d.employees).toLocaleString() },
+    { l: "Rows audited", v: (dc.rows_used ?? d.employees).toLocaleString() },
+    { l: "Rows left out", v: (dc.rows_excluded || 0).toLocaleString(), cls: dc.rows_excluded ? "warn" : "", n: dc.rows_excluded ? "Missing or invalid rating" : "None" },
+    { l: "Personal columns removed", v: String(removed.length), n: removed.length ? esc(removed.slice(0, 4).join(", ")) + (removed.length > 4 ? "…" : "") : "None found" },
+  ];
+  $("#dc-kpis").innerHTML = cards.map((c) => `<div class="kpi"><div class="k-label">${c.l}</div><div class="k-value${c.cls ? " " + c.cls : ""}">${c.v}</div>${c.n ? `<div class="k-note">${c.n}</div>` : ""}</div>`).join("");
+  const q = d.quality || [];
+  $("#dc-quality").innerHTML = q.length ? `<div class="card"><div class="card-head"><h2>Data quality findings</h2></div><ul class="dq">${q.map((x) => `<li class="${x.level}"><span class="dot ${x.level === "warn" ? "warn" : "okb"}"></span>${esc(x.message)}</li>`).join("")}</ul></div>`
+    : `<div class="note-box ok-note">No data quality problems found: every required column is present and every rating is valid.</div>`;
+  $("#dc-groups").innerHTML = (dc.group_sizes || []).map((s) => `<h3 class="dc-h">${esc(s.label)}</h3><table class="data compact"><tbody>${s.groups.map((g) =>
+    `<tr><td>${esc(shortName(s.dim, g.group))}</td><td class="num">${g.n.toLocaleString()}</td><td>${g.small ? `<span class="st"><span class="dot warn"></span>Below ${d.options.min_n}</span>` : `<span class="st"><span class="dot okb"></span>OK</span>`}</td></tr>`).join("")}</tbody></table>`).join("");
+  const cols = dc.columns || [];
+  $("#dc-missing").innerHTML = `<table class="data compact"><thead><tr><th>Column</th><th class="num">Missing</th></tr></thead><tbody>${cols.map((c) =>
+    `<tr class="${c.missing ? "warn" : ""}"><td>${esc(c.name)}</td><td class="num">${c.missing ? `<b>${c.missing}</b>` : "0"}</td></tr>`).join("")}</tbody></table>`;
+  renderConfig();
+  renderPreview();
+}
+async function previewText() {
+  if (state.csv) return state.csv;
+  if (!state.sampleCsv) { try { state.sampleCsv = await fetch("/api/sample").then((r) => r.text()); } catch { state.sampleCsv = ""; } }
+  return state.sampleCsv;
+}
+async function renderPreview() {
+  const text = await previewText();
+  if (!text) { $("#dc-preview").innerHTML = `<p class="muted">Preview unavailable.</p>`; return; }
+  const rows = parseCSV(text), head = rows[0].map((h) => h.trim()), keep = head.map((h) => !PERSONAL_RE.test(h));
+  const body = rows.slice(1).filter((r) => r.some((v) => String(v).trim())).slice(0, 50);
+  $("#dc-prev-sub").textContent = `First ${body.length} of ${(rows.length - 1).toLocaleString()} rows, personal columns removed.`;
+  $("#dc-preview").innerHTML = `<div class="table-wrap preview"><table class="data compact"><thead><tr>${head.filter((_, i) => keep[i]).map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
+    <tbody>${body.map((r) => `<tr>${r.filter((_, i) => keep[i]).map((v) => `<td>${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+async function downloadAudited() {
+  const text = await previewText();
+  if (!text) return;
+  const rows = parseCSV(text), keep = rows[0].map((h) => !PERSONAL_RE.test(h.trim()));
+  const q = (v) => (/[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v);
+  download("data_as_audited.csv", rows.filter((r) => r.some((v) => String(v).trim())).map((r) => r.filter((_, i) => keep[i]).map(q).join(",")).join("\n"), "text/csv");
+  toast("Data downloaded, personal columns removed");
 }
 
 /* ---- charts (hand-drawn SVG, no libraries) */
@@ -381,30 +453,76 @@ function tipGroup(r, g) {
   return t;
 }
 
-function chartRates(r, W, big) {
-  const d = state.data, g = visible(r), truth = d.has_truth, LAB = big ? 150 : 118, PADR = 60;
+/* Value label at the end of a bar; moved inside the bar when it would collide with a dashed threshold line. */
+function valLabel(xEnd, xLine, y, text, barW) {
+  const clash = xLine > xEnd - 4 && xLine < xEnd + 8 + text.length * 7;
+  return clash && barW > 50 ? `<text x="${xEnd - 6}" y="${y}" text-anchor="end" dominant-baseline="middle" class="in-bar">${text}</text>`
+    : `<text x="${xEnd + 6}" y="${y}" dominant-baseline="middle" class="ink">${text}</text>`;
+}
+const STATUS_FILL = { bad: "var(--st-bad)", warn: "var(--st-warn)", ok: "var(--st-ok)", small: "var(--st-small)" };
+function chartRates(r, W) {
+  const d = state.data, g = visible(r), truth = d.has_truth, LAB = 118, PADR = 52;
   const ref = g.find((x) => x.group === r.reference), line = ref.selection_rate * d.settings.thr;
   const max = niceMax(Math.max(line, ...g.map((x) => x.selection_rate), ...(truth ? g.map((x) => x.mgmt_rate || 0) : [0])));
-  const bh = big ? 16 : 12, gap = 3, rowH = truth ? 2 * bh + gap + 22 : bh + 26, top = 30;
+  const bh = 16, gap = 3, rbh = 9, rowH = truth ? bh + gap + rbh + 24 : bh + 26, top = 30;
   const H = top + g.length * rowH + 24, pw = W - LAB - PADR, sx = (v) => LAB + (v / max) * pw;
   let s = ticks(max).map((t) => `<line class="grid" x1="${sx(t)}" x2="${sx(t)}" y1="${top - 6}" y2="${H - 22}"/><text x="${sx(t)}" y="${H - 6}" text-anchor="middle">${Math.round(t * 100)}%</text>`).join("");
   g.forEach((x, i) => {
     const y0 = top + i * rowH + 4, tip = esc(tipGroup(r, x));
-    s += rowLabel(x, y0 + (truth ? bh - 2 : bh / 2 - 4), LAB, true);
+    s += rowLabel(x, y0 + bh / 2 + (truth ? 2 : 0), LAB, true);
     s += `<rect class="hit" x="${LAB}" y="${y0 - 4}" width="${pw + PADR}" height="${rowH - 10}" data-tip="${tip}"/>`;
-    s += `<path d="${barPath(LAB, y0, sx(x.selection_rate) - LAB, bh)}" style="fill:var(--ai)" data-tip="${tip}"/>`;
-    s += `<text x="${sx(x.selection_rate) + 6}" y="${y0 + bh / 2}" dominant-baseline="middle" class="ink">${pct(x.selection_rate)}</text>`;
+    s += `<path d="${barPath(LAB, y0, sx(x.selection_rate) - LAB, bh)}" style="fill:${STATUS_FILL[x.status] || STATUS_FILL.ok}" data-tip="${tip}"/>`;
+    s += valLabel(sx(x.selection_rate), sx(line), y0 + bh / 2, pct(x.selection_rate), sx(x.selection_rate) - LAB);
     if (truth) {
-      const y1 = y0 + bh + gap;
-      s += `<path d="${barPath(LAB, y1, sx(x.mgmt_rate) - LAB, bh)}" style="fill:var(--mgr)" data-tip="${tip}"/>`;
-      s += `<text x="${sx(x.mgmt_rate) + 6}" y="${y1 + bh / 2}" dominant-baseline="middle">${pct(x.mgmt_rate)}</text>`;
+      const y1 = y0 + bh + gap, w = sx(x.mgmt_rate) - LAB;
+      s += `<rect x="${LAB + 0.75}" y="${y1 + 0.75}" width="${Math.max(0, w - 1.5)}" height="${rbh - 1.5}" rx="3" style="fill:var(--sunken);stroke:var(--ink-3);stroke-width:1.2" data-tip="${tip}"/>`;
+      s += `<text x="${sx(x.mgmt_rate) + 6}" y="${y1 + rbh / 2}" dominant-baseline="middle" class="small-t">${pct(x.mgmt_rate)}</text>`;
     }
   });
   s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 6}" y2="${H - 22}"/>`;
   s += `<line class="ref" x1="${sx(line)}" x2="${sx(line)}" y1="${top - 10}" y2="${H - 22}"/>
         <text x="${sx(line)}" y="${top - 16}" text-anchor="middle" class="ink">Fairness line: ${Math.round(d.settings.thr * 100)}% of ${esc(gname(r.reference))} (${pct(line)})</text>`;
-  return `${truth ? key([["--ai", "AI recommendation"], ["--mgr", "Reference rating"]]) : ""}
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Share of each group recommended for a top rating by the AI${truth ? " and rated top in the reference rating" : ""}">${s}</svg>`;
+  return `${statusKey(truth)}
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Share of each group the AI recommends for a top rating${truth ? ", with the reference rating's rate" : ""}">${s}</svg>`;
+}
+function statusKey(withRef) {
+  return `<div class="key"><span><span class="sw" style="background:var(--st-bad)"></span>Below threshold</span><span><span class="sw" style="background:var(--st-warn)"></span>Monitor</span>
+    <span><span class="sw" style="background:var(--st-ok)"></span>Within threshold</span><span><span class="sw" style="background:var(--st-small)"></span>Too few to judge</span>
+    ${withRef ? `<span><span class="sw outline"></span>Reference rating</span>` : ""}</div>`;
+}
+
+/* Chart B: disparate impact ratio by group, with the threshold line. */
+function chartDI(r, W) {
+  const d = state.data, g = visible(r), LAB = 104, PADR = 44, thr = d.settings.thr;
+  const max = Math.max(1.2, Math.ceil(Math.max(...g.map((x) => x.impact_ratio || 0)) * 10) / 10);
+  const bh = 18, rowH = 38, top = 26, H = top + g.length * rowH + 24, pw = W - LAB - PADR, sx = (v) => LAB + (v / max) * pw;
+  let s = [0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.2].filter((t) => t <= max + 1e-9).map((t) => `<line class="grid" x1="${sx(t)}" x2="${sx(t)}" y1="${top - 6}" y2="${H - 22}"/><text x="${sx(t)}" y="${H - 6}" text-anchor="middle">${t.toFixed(1)}</text>`).join("");
+  g.forEach((x, i) => {
+    const y = top + i * rowH + 6, tip = esc(tipGroup(r, x));
+    s += `<text x="${LAB - 10}" y="${y + bh / 2}" text-anchor="end" class="ink" dominant-baseline="middle">${esc(gname(x))}${x.group === r.reference ? " *" : ""}</text>`;
+    s += `<rect class="hit" x="${LAB}" y="${y - 6}" width="${pw + PADR}" height="${rowH - 6}" data-tip="${tip}"/>`;
+    s += `<path d="${barPath(LAB, y, sx(x.impact_ratio) - LAB, bh)}" style="fill:${STATUS_FILL[x.status] || STATUS_FILL.ok}" data-tip="${tip}"/>`;
+    s += valLabel(sx(x.impact_ratio), sx(thr), y + bh / 2, r2(x.impact_ratio), sx(x.impact_ratio) - LAB);
+  });
+  s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 6}" y2="${H - 22}"/>`;
+  s += `<line class="ref" x1="${sx(thr)}" x2="${sx(thr)}" y1="${top - 10}" y2="${H - 22}"/><text x="${sx(thr)}" y="${top - 14}" text-anchor="middle" class="ink">${thr.toFixed(2)} threshold</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Disparate impact ratio by group">${s}</svg><p class="hint">* Most-favoured group (1.00).</p>`;
+}
+
+/* Chart D: AI top-rating rate by function x group (red low, green high; n/a under the minimum group size). */
+function chartHeat(r) {
+  const d = state.data, h = r.heatmap;
+  const head = `<div class="card-head"><div><h2>D · Top-rating rate by function × ${esc(label(r.dim).toLowerCase())}</h2>
+    <p class="card-sub">Share the AI recommends for a top rating in each function. Cells with fewer than ${d.options.min_n} people show n/a.</p></div></div>`;
+  if (!h) return head + `<div class="note-box">${d.settings.dept !== "All" ? "Showing one function only: set Function to All to see the heatmap." : "Needs a function or department column in the data."}</div>`;
+  const vals = Object.values(h.cells).map((c) => c.rate).filter((v) => v != null);
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  const col = (v) => { const t = hi > lo ? (v - lo) / (hi - lo) : 0.5; const hue = 4 + t * 128; return `hsl(${hue.toFixed(0)} 62% ${(78 - 14 * Math.abs(t - 0.5) * 2).toFixed(0)}%)`; };
+  return head + `<div class="table-wrap"><table class="heat"><thead><tr><th></th>${h.cols.map((c) => `<th>${esc(shortName(r.dim, c))}</th>`).join("")}</tr></thead>
+    <tbody>${h.rows.map((row) => `<tr><th>${esc(row)}</th>${h.cols.map((c) => { const cell = h.cells[`${row}|${c}`] || { n: 0, rate: null };
+      return cell.rate == null ? `<td class="na" data-tip="${esc(`${row}, ${shortName(r.dim, c)}: ${cell.n} people, too few to show`)}">n/a</td>`
+        : `<td style="background:${col(cell.rate)}" data-tip="${esc(`${row}, ${shortName(r.dim, c)}: ${pct(cell.rate, 1)} of ${cell.n} people`)}">${pct(cell.rate)}</td>`; }).join("")}</tr>`).join("")}</tbody></table></div>
+    <p class="hint">Colour runs from red (lowest top-rating rate in this table) to green (highest). Look for a function where one group is much redder than the others.</p>`;
 }
 
 function chartScores(r, W) {
@@ -421,7 +539,8 @@ function chartScores(r, W) {
     s += `<path d="${barPath(LAB, y1, sx(x.mgmt_avg) - LAB, bh)}" style="fill:var(--mgr)" data-tip="${tip}"/><text x="${sx(x.mgmt_avg) + 6}" y="${y1 + bh / 2}" dominant-baseline="middle">${x.mgmt_avg.toFixed(1)}</text>`;
   });
   s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 4}" y2="${H - 22}"/>`;
-  return `<div class="card-head"><div><h2>AI recommendation vs reference rating</h2><p class="card-sub">Average score out of 100 for each group, same colours as above. A shorter blue bar than orange means the AI scores the group lower than the reference does.</p></div></div>
+  return `<div class="card-head"><div><h2>F · Average score: AI recommendation vs reference rating</h2><p class="card-sub">Average score out of 100 for each group. A shorter blue bar than orange means the AI scores the group lower than the reference does.</p></div></div>
+    ${key([["--ai", "AI recommendation"], ["--mgr", "Reference rating"]])}
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Average AI recommendation and reference scores by group">${s}</svg>`;
 }
 
@@ -432,14 +551,14 @@ function chartOdds(r, W) {
   let s = ticks(1).map((t) => `<line class="grid" x1="${sx(t)}" x2="${sx(t)}" y1="${top - 6}" y2="${H - 20}"/><text x="${sx(t)}" y="${H - 6}" text-anchor="middle">${Math.round(t * 100)}%</text>`).join("");
   g.forEach((x, i) => {
     const y0 = top + i * rowH + 4, y1 = y0 + bh + gap;
-    const tip = esc(`<b>${x.group}</b><br>Of the people the reference rating rated top, the AI also recommended ${pct(x.tpr, 1)} for a top rating<br>Of the rest, the AI still recommended ${pct(x.fpr, 1)}`);
+    const tip = esc(`<b>${gname(x)}</b><br>${x.tp != null ? `${x.tp} of ${x.tp + x.fn} strong performers` : pct(x.tpr, 1) + " of strong performers"} recommended for a top rating (true positive rate ${pct(x.tpr, 1)})<br>${x.fp != null ? `${x.fp} of ${x.fp + x.tn} others` : pct(x.fpr, 1) + " of others"} recommended anyway (false positive rate ${pct(x.fpr, 1)})`);
     s += rowLabel(x, y0 + bh - 4, LAB);
     s += `<rect class="hit" x="${LAB}" y="${y0 - 3}" width="${pw + PADR}" height="${rowH - 8}" data-tip="${tip}"/>`;
     s += `<path d="${barPath(LAB, y0, sx(x.tpr) - LAB, bh)}" style="fill:var(--tpr)" data-tip="${tip}"/><text x="${sx(x.tpr) + 5}" y="${y0 + bh / 2}" dominant-baseline="middle" class="ink">${pct(x.tpr)}</text>`;
     s += `<path d="${barPath(LAB, y1, sx(x.fpr) - LAB, bh)}" style="fill:var(--fpr)" data-tip="${tip}"/><text x="${sx(x.fpr) + 5}" y="${y1 + bh / 2}" dominant-baseline="middle">${pct(x.fpr)}</text>`;
   });
   s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 6}" y2="${H - 20}"/>`;
-  return `<h3>Equalized odds and equal opportunity</h3><p class="sub">True positive rate (strong performers the AI also recommended) and false positive rate by group. Equal opportunity compares the true positive rates; equalized odds takes the larger of the two gaps. ${refCaveat()}</p>
+  return `<h3>C · True and false positive rates by group</h3><p class="sub">Point at a bar for the counts. ${refCaveat()}</p>
     ${key([["--tpr", "True positive rate"], ["--fpr", "False positive rate"]])}
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="True and false positive rates by group">${s}</svg>`;
 }
@@ -482,7 +601,7 @@ function chartMix(r, W) {
       });
     });
   });
-  return `<h3>Rating distribution: reference rating vs AI recommendation</h3><p class="sub">Share of each group in each rating band.</p>
+  return `<h3>E · Rating distribution: reference rating vs AI recommendation</h3><p class="sub">Share of each group in each rating band.</p>
     ${key(bands.map((b) => [BAND_VARS[b], BAND_SHORT[b]]))}
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Rating band mix by group">${s}</svg>`;
 }
@@ -491,14 +610,12 @@ function tableDim(r) {
   const d = state.data;
   const cols = [["Group", (x) => esc(gname(x)) + (x.group === r.reference ? " <span class='muted'>(comparison group)</span>" : ""), ""],
     ["People", (x) => x.n, "num"]];
-  const avg = (v) => (v == null ? "—" : v.toFixed(1));
-  if (d.has_scores) cols.push(["AI avg.", (x) => avg(x.ai_avg), "num"], ["Reference avg.", (x) => avg(x.mgmt_avg), "num"]);
-  cols.push(["AI top-rating %", (x) => pct(x.selection_rate, 1), "num"]);
-  if (d.has_truth) cols.push(["Reference top-rating %", (x) => pct(x.mgmt_rate, 1), "num"]);
-  cols.push(["Disparate impact ratio", (x) => r2(x.impact_ratio), "num"]);
+  cols.push(["AI top-rating rate", (x) => pct(x.selection_rate, 1), "num"]);
+  if (d.has_truth) cols.push(["Reference top-rating rate", (x) => pct(x.mgmt_rate, 1), "num"]);
+  cols.push(["Disparate impact ratio", (x) => `<span class="${x.status === "bad" ? "t-bad" : ""}">${r2(x.impact_ratio)}</span>`, "num"]);
   cols.push(["Likely real?", (x) => x.suppressed ? "Hidden" : (x.status === "bad" || x.status === "warn") ? esc(evidenceText(x)) : "", ""]);
-  const SHORT = { bad: "Flagged", warn: "Watch", ok: "OK", small: "Too few to judge" };
-  cols.push(["Status", (x) => `<span class="st"><span class="dot ${x.status}"></span>${x.suppressed ? "Hidden" : SHORT[x.status] || STATUS[x.status]}</span>`, ""]);
+  const SHORT = { bad: "Flag", warn: "Monitor", ok: "OK", small: `Below ${d.options.min_n}` };
+  cols.push(["Status", (x) => `<span class="st"><span class="dot ${x.status === "ok" ? "okb" : x.status}"></span>${x.suppressed ? "Hidden" : SHORT[x.status] || STATUS[x.status]}</span>`, ""]);
   return `<table class="data"><thead><tr>${cols.map(([h, , c]) => `<th class="${c}">${h}</th>`).join("")}</tr></thead>
     <tbody>${r.groups.map((x) => `<tr>${cols.map(([, f, c]) => `<td class="${c}">${f(x)}</td>`).join("")}</tr>`).join("")}</tbody></table>
     ${r.groups.some((x) => x.status === "small" && !x.suppressed) ? `<p class="hint">* Fewer than ${d.options.min_n} people: shown, but not used to judge fairness.</p>` : ""}${hiddenNote(r)}`;
@@ -673,6 +790,11 @@ function renderSettings() {
   }).join("");
   $("#dept-wrap").hidden = !o.dept_column;
   if (o.dept_column) $("#dept").innerHTML = ["All", ...o.departments].map((v) => `<option ${v === d.settings.dept ? "selected" : ""}>${esc(v)}</option>`).join("");
+  const st = d.settings;
+  $("#thr").value = st.thr; $("#thr-out").textContent = st.thr.toFixed(2);
+  $("#par").value = Math.round(st.parity_thr * 100); $("#par-out").textContent = `${Math.round(st.parity_thr * 100)} pts`;
+  $("#eo").value = Math.round(st.eo_thr * 100); $("#eo-out").textContent = `${Math.round(st.eo_thr * 100)} pts`;
+  $("#minn").value = st.min_n; $("#minn-out").textContent = st.min_n;
   $("#top-opts").innerHTML = o.top_options.map((t) => `<label><input type="radio" name="top" value="${esc(t)}" ${t === d.settings.top ? "checked" : ""}> ${esc(t)}</label>`).join("");
   $("#ref-opts").innerHTML = Object.entries(d.ref_sources || {}).map(([k, v]) => `<label><input type="radio" name="ref" value="${esc(k)}" ${k === d.settings.ref_source ? "checked" : ""}> ${esc(v)}${k === d.defaults.ref_source ? " <span class='muted'>(recommended)</span>" : ""}</label>`).join("");
 }
@@ -715,9 +837,12 @@ function commands() {
   const L = state.loaded;
   if (L) {
     c.push({ g: "Go to", t: "Overview", i: "go", k: "G O", run: () => go("overview") });
-    c.push({ g: "Go to", t: "Details", i: "go", k: "G G", run: () => go("groups") });
+    c.push({ g: "Go to", t: "Group comparison", i: "go", k: "G G", run: () => go("groups") });
+    c.push({ g: "Go to", t: "Equalized odds", i: "go", k: "G E", run: () => go("odds") });
+    c.push({ g: "Go to", t: "Distribution", i: "go", k: "G D", run: () => go("distribution") });
+    c.push({ g: "Go to", t: "Data check", i: "go", k: "G C", run: () => go("datacheck") });
     c.push({ g: "Go to", t: "Remediation report", i: "go", k: "G R", run: () => go("report") });
-    state.data.dims.forEach((r, i) => c.push({ g: "Go to", t: `${label(r.dim)} analysis`, i: "go", run: () => { state.activeDim = i; renderTabs(); renderGroups(); go("groups"); } }));
+    state.data.dims.forEach((r, i) => c.push({ g: "Go to", t: `${label(r.dim)} analysis`, i: "go", run: () => { state.activeDim = i; renderDimViews(); go("overview"); } }));
     c.push({ g: "Actions", t: "Generate report with AI", i: "ai", run: draftReport });
     c.push({ g: "Actions", t: "Ask AI about these results", i: "ai", k: "/", run: openChat });
     c.push({ g: "Actions", t: "Export metrics as CSV", i: "dl", run: exportMetrics });
@@ -871,11 +996,11 @@ function typing(e) { return ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.ta
 let gPressed = 0;
 function bind() {
   window.addEventListener("hashchange", () => { route(); window.scrollTo(0, 0); });
-  $("#dim-tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; state.activeDim = +b.dataset.i; renderTabs(); renderGroups(); });
+  $("#dim-tabs").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; state.activeDim = +b.dataset.i; renderDimViews(); });
   $("#dim-tabs").addEventListener("keydown", (e) => {
     if (!["ArrowLeft", "ArrowRight"].includes(e.key)) return;
     const n = state.data.dims.length; state.activeDim = (state.activeDim + (e.key === "ArrowRight" ? 1 : n - 1)) % n;
-    renderTabs(); renderGroups(); $(`#dim-tabs [data-i="${state.activeDim}"]`).focus();
+    renderDimViews(); $(`#dim-tabs [data-i="${state.activeDim}"]`).focus();
   });
   $("#draft-btn").addEventListener("click", draftReport);
   $("#go-report").addEventListener("click", () => { go("report"); if (!state.draft || state.draft.error || state.draft.stale) draftReport(); });
@@ -903,6 +1028,21 @@ function bind() {
   $("#top-opts").addEventListener("change", (e) => { state.top = e.target.value; scheduleRun(); });
   $("#ref-opts").addEventListener("change", (e) => { state.ref = e.target.value; scheduleRun(); });
   $("#thr").addEventListener("input", (e) => { state.thr = +e.target.value; $("#thr-out").textContent = state.thr.toFixed(2); scheduleRun(250); });
+  $("#par").addEventListener("input", (e) => { state.parity = +e.target.value / 100; $("#par-out").textContent = `${e.target.value} pts`; scheduleRun(250); });
+  $("#eo").addEventListener("input", (e) => { state.eo = +e.target.value / 100; $("#eo-out").textContent = `${e.target.value} pts`; scheduleRun(250); });
+  $("#minn").addEventListener("input", (e) => { state.minN = +e.target.value; $("#minn-out").textContent = e.target.value; scheduleRun(250); });
+  $("#thr-reset").addEventListener("click", () => {
+    const df = state.data ? state.data.defaults : { thr: 0.8, parity_thr: 0.1, eo_thr: 0.1, min_n: 30 };
+    Object.assign(state, { thr: df.thr, parity: df.parity_thr, eo: df.eo_thr, minN: df.min_n });
+    $("#thr").value = df.thr; $("#thr-out").textContent = df.thr.toFixed(2);
+    $("#par").value = df.parity_thr * 100; $("#par-out").textContent = `${df.parity_thr * 100} pts`;
+    $("#eo").value = df.eo_thr * 100; $("#eo-out").textContent = `${df.eo_thr * 100} pts`;
+    $("#minn").value = df.min_n; $("#minn-out").textContent = df.min_n;
+    scheduleRun(); toast("Thresholds reset to charter defaults");
+  });
+  $("#dept-select").addEventListener("change", (e) => { state.dept = e.target.value; scheduleRun(); });
+  $("#thr-edit").addEventListener("click", () => { openSettings(); setTimeout(() => $("#thr-set").scrollIntoView({ block: "center" }), 50); });
+  $("#dc-download").addEventListener("click", downloadAudited);
   $("#model").addEventListener("change", (e) => { state.model = e.target.value; try { localStorage.setItem("model", state.model); } catch {} });
   $("#file").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; loadFile(f); });
   const drop = $("#drop");
@@ -930,7 +1070,7 @@ function bind() {
     if (typing(e) || e.metaKey || e.ctrlKey || e.altKey || !state.loaded || $("#cmd").open || $("#settings").open) return;
     if (e.key === "/") { e.preventDefault(); openChat(); return; }
     if (e.key.toLowerCase() === "g") { gPressed = Date.now(); return; }
-    if (Date.now() - gPressed < 800) { const v = { o: "overview", g: "groups", r: "report" }[e.key.toLowerCase()]; if (v) { go(v); gPressed = 0; } }
+    if (Date.now() - gPressed < 800) { const v = { o: "overview", g: "groups", e: "odds", d: "distribution", c: "datacheck", r: "report" }[e.key.toLowerCase()]; if (v) { go(v); gPressed = 0; } }
   });
 }
 
