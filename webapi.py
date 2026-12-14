@@ -15,7 +15,7 @@ POST /api/chat     {payload, messages:[{role, content}], model} -> answer about 
 Settings (environment variables, e.g. Vercel → Project → Settings → Environment Variables)
 OPENROUTER_API_KEY   enables the AI report and chat
 OPENROUTER_MODEL     optional default model id
-A user can also send their own key in the `X-OpenRouter-Key` header; it is used for that request only.
+Only the server's key is used. Keys sent by the browser are ignored, so no user secret is ever handled.
 """
 from __future__ import annotations
 
@@ -91,9 +91,7 @@ def read_sample() -> pd.DataFrame:
 
 
 def api_key_from(headers: dict) -> tuple[str | None, str]:
-    user = (headers.get("x-openrouter-key") or "").strip()
-    if user:
-        return user, "yours"
+    """The server's own key only. Any key sent by the browser is ignored on purpose."""
     env = os.environ.get("OPENROUTER_API_KEY", "").strip()
     return (env or None), ("server" if env else "none")
 
@@ -384,7 +382,7 @@ def draft(body: dict, headers: dict, caller=None) -> dict:
     key, key_source = api_key_from(headers)
     if not key:
         raise ApiError("AI features are off: no OpenRouter API key is set on the server. "
-                       "Add OPENROUTER_API_KEY in the deployment settings, or enter your own key.", 503)
+                       "Add OPENROUTER_API_KEY in the deployment settings.", 503)
     model = _model(body)
     passages = kb.retrieve(payload)
     try:
@@ -420,7 +418,7 @@ def chat(body: dict, headers: dict, caller=None) -> dict:
     key, key_source = api_key_from(headers)
     if not key:
         raise ApiError("AI features are off: no OpenRouter API key is set on the server. "
-                       "Add OPENROUTER_API_KEY in the deployment settings, or enter your own key.", 503)
+                       "Add OPENROUTER_API_KEY in the deployment settings.", 503)
     model = _model(body)
     passages = kb.retrieve_for_question(history[-1]["content"])
     try:

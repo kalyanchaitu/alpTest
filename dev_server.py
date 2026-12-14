@@ -1,7 +1,7 @@
 """Run the web dashboard locally:  python dev_server.py   then open http://localhost:8000
 
 Serves public/ and the same /api/* routes as the Vercel deployment. Needs only pandas and numpy.
-For AI features, set OPENROUTER_API_KEY first (or enter your own key in the page).
+For AI features, set OPENROUTER_API_KEY first.
 """
 import os
 import sys

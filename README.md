@@ -162,7 +162,7 @@ pip install -r requirements.txt
 python dev_server.py               # then open http://localhost:8000
 ```
 
-For the AI report and chat, set a key first: `export OPENROUTER_API_KEY=sk-or-...` (Windows: `set OPENROUTER_API_KEY=sk-or-...`), or paste your own key in the page under **AI model → Use my own OpenRouter key**.
+For the AI report and chat, set a key first: `export OPENROUTER_API_KEY=sk-or-...` (Windows: `set OPENROUTER_API_KEY=sk-or-...`). The page never asks for or accepts a user's own key; only the server's key is used.
 
 Or open the repository in GitHub Codespaces: the dev container installs the requirements and starts the dashboard on port 8000.
 
@@ -240,4 +240,4 @@ The dashboard compares the best- and worst-treated groups (Fairlearn's conventio
 
 ## Limits of the shared deployment
 
-The API is public, so anyone with the link can use the shared OpenRouter key's daily free requests. That's fine for a course demo; for wider use, add sign-in or rate limiting, or ask users to bring their own key.
+The API is public, so anyone with the link can use the shared OpenRouter key's daily free requests. That's fine for a course demo; for wider use, add sign-in or rate limiting. Users are never asked for their own key: keys stay server-side only.

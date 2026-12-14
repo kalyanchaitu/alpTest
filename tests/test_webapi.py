@@ -136,7 +136,7 @@ def test_report_with_server_key_and_number_check(monkeypatch):
     assert d["guardrails"]["retried"] is True
 
 
-def test_user_key_header_wins(monkeypatch):
+def test_browser_key_header_is_ignored(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "server-key")
     used = {}
 
@@ -144,7 +144,12 @@ def test_user_key_header_wins(monkeypatch):
         used["key"] = key
         return "ok", model
     d = webapi.draft({"payload": payload(), "model": "a/b:free"}, {"x-openrouter-key": "mine"}, caller=fake)
-    assert used["key"] == "mine" and d["key"] == "yours"
+    assert used["key"] == "server-key" and d["key"] == "server"
+
+
+def test_no_server_key_means_no_ai_even_with_browser_key(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    assert webapi.api_key_from({"x-openrouter-key": "mine"}) == (None, "none")
 
 
 def test_chat_history_and_validation(monkeypatch):

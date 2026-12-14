@@ -360,9 +360,6 @@ legend + * { clear: both; }
 .range { display: flex; gap: 12px; align-items: center; }
 .range input { flex: 1; }
 .range output { font-weight: 600; font-variant-numeric: tabular-nums; }
-.keybox { margin-top: 12px; }
-.keybox summary { font-weight: 400; color: var(--ink-2); font-size: 13px; }
-.keybox input { margin-top: 8px; }
 
 /* toasts & tooltip */
 .toasts { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 70; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }

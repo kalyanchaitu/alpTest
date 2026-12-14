@@ -22,10 +22,10 @@ const state = { loaded: false, loading: false, csv: null, name: null, dims: null
 let runTimer = null, runSeq = 0;
 
 /* ------------------------------------------------------------------ API */
-function ownKey() { try { return sessionStorage.getItem("orKey") || ""; } catch { return ""; } }
+// No user API keys: the server's key is the only one used. Clear any key an older version stored.
+try { sessionStorage.removeItem("orKey"); } catch {}
 async function api(path, body) {
   const headers = { "Content-Type": "application/json" };
-  if (ownKey()) headers["X-OpenRouter-Key"] = ownKey();
   const res = await fetch("/api/" + path, body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) });
   let data;
   try { data = await res.json(); } catch { throw new Error(`The server sent an unexpected response (${res.status}). Try again.`); }
@@ -690,10 +690,10 @@ async function loadModels() {
   renderAIStatus();
 }
 function renderAIStatus() {
-  const on = (state.models && state.models.server_key) || ownKey();
+  const on = state.models && state.models.server_key;
   $("#ai-status").textContent = on
-    ? `AI is on${ownKey() ? ", using your key" : ""}. If this model is busy, another free model answers automatically.`
-    : "AI is off: no OpenRouter key is set on the server. Add your own key below.";
+    ? "AI is on. If this model is busy, another free model answers automatically."
+    : "AI is off: no OpenRouter key is set on the server. Ask your administrator to add one.";
 }
 function setTheme(t) {
   try { t === "system" ? localStorage.removeItem("theme") : localStorage.setItem("theme", t); } catch {}
@@ -904,8 +904,6 @@ function bind() {
   $("#ref-opts").addEventListener("change", (e) => { state.ref = e.target.value; scheduleRun(); });
   $("#thr").addEventListener("input", (e) => { state.thr = +e.target.value; $("#thr-out").textContent = state.thr.toFixed(2); scheduleRun(250); });
   $("#model").addEventListener("change", (e) => { state.model = e.target.value; try { localStorage.setItem("model", state.model); } catch {} });
-  const key = $("#own-key"); key.value = ownKey();
-  key.addEventListener("change", () => { try { key.value.trim() ? sessionStorage.setItem("orKey", key.value.trim()) : sessionStorage.removeItem("orKey"); } catch {} renderAIStatus(); });
   $("#file").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; loadFile(f); });
   const drop = $("#drop");
   ["dragenter", "dragover"].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add("over"); }));
