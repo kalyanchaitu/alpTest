@@ -28,7 +28,15 @@ let runTimer = null, runSeq = 0;
 try { sessionStorage.removeItem("orKey"); } catch {}
 async function api(path, body) {
   const headers = { "Content-Type": "application/json" };
-  const res = await fetch("/api/" + path, body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) });
+  let res;
+  try {
+    res = await fetch("/api/" + path, body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) });
+  } catch {
+    // The browser lost the connection (network change, sleep, or a long wait dropped by a proxy).
+    throw new Error(path === "report" || path === "chat"
+      ? "The connection dropped while the AI was writing; free models can take over a minute. Try again: a faster backup model now steps in when the first one is slow."
+      : "Could not reach the server. Check your connection and try again.");
+  }
   let data;
   try { data = await res.json(); } catch { throw new Error(`The server sent an unexpected response (${res.status}). Try again.`); }
   if (!res.ok || data.error) throw new Error(data.error || `Request failed (${res.status}).`);
@@ -668,8 +676,9 @@ function renderDraft() {
     return;
   }
   if (dr.error) {
-    el.innerHTML = `<div class="alert warn">${esc(dr.error)} The standard report is shown instead.</div>
+    el.innerHTML = `<div class="alert warn">${esc(dr.error)} The standard report is shown instead. <button type="button" class="link-btn" id="draft-retry">Try again</button></div>
       <div class="report"><div class="report-bar"><span class="meta">Standard report, generated from fixed rules</span></div><div class="report-body doc">${rulesHtml()}</div></div>`;
+    $("#draft-retry").onclick = draftReport;
     return;
   }
   const used = dr.model !== dr.requested_model ? ` (${esc(modelName(dr.requested_model))} was busy)` : "";

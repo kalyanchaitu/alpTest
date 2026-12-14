@@ -19,6 +19,7 @@ Only the server's key is used. Keys sent by the browser are ignored, so no user 
 """
 from __future__ import annotations
 
+import concurrent.futures
 import io
 import json
 import math
@@ -328,10 +329,48 @@ FALLBACK_CHAIN = ["nvidia/nemotron-3.5-lightning:free", "google/gemma-4-26b-a4b-
                   "nvidia/nemotron-3.5-super-vl:free"]
 
 
+HEDGE_AFTER_S = 30   # if the chosen model has not answered by then, also ask the next free model
+
+
 def _call(messages, key, model, timeout=LLM_TIMEOUT_S):
-    """Ask the chosen model; if it is busy, OpenRouter falls back to two other free models."""
+    """Ask the chosen model (OpenRouter falls back to other free models if it is busy).
+
+    Hedged request: free models are sometimes very slow, and a request held open for 90+ seconds can be dropped by
+    the browser's network. If the chosen model has not answered within HEDGE_AFTER_S, the next free model is asked
+    as well, and the first good answer wins. The extra request is only made when the first one is slow."""
     fallbacks = [m for m in FALLBACK_CHAIN if m != model][:2]
-    return llm_report.call_openrouter(messages, key, model, timeout=timeout, fallbacks=fallbacks)
+    if not fallbacks or timeout < HEDGE_AFTER_S + 20:
+        return llm_report.call_openrouter(messages, key, model, timeout=timeout, fallbacks=fallbacks)
+    start = time.monotonic()
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+    errors: list[Exception] = []
+    try:
+        pending = {pool.submit(llm_report.call_openrouter, messages, key, model, timeout, fallbacks)}
+        hedged = False
+        while pending:
+            left = timeout - (time.monotonic() - start)
+            if left <= 0:
+                break
+            wait_for = min(left, HEDGE_AFTER_S - (time.monotonic() - start)) if not hedged else left
+            done, pending = concurrent.futures.wait(pending, timeout=max(0.05, wait_for),
+                                                    return_when=concurrent.futures.FIRST_COMPLETED)
+            for f in done:
+                try:
+                    return f.result()
+                except llm_report.LLMError as e:
+                    errors.append(e)
+            if not hedged and (time.monotonic() - start >= HEDGE_AFTER_S or not pending):
+                hedged = True
+                left = int(timeout - (time.monotonic() - start))
+                if left >= 15:
+                    backup = fallbacks[0]
+                    pending.add(pool.submit(llm_report.call_openrouter, messages, key, backup, left, fallbacks[1:]))
+        if errors and not pending:   # every model failed: show the last reason
+            raise errors[-1]
+        raise llm_report.LLMError(f"The model did not finish within {timeout} seconds (free models are sometimes "
+                                  "slow). Try again in a minute, or pick another model in Settings.")
+    finally:
+        pool.shutdown(wait=False)
 
 
 def _single(messages, key, model, timeout=LLM_TIMEOUT_S):

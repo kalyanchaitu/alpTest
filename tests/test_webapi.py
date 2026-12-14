@@ -235,3 +235,42 @@ def test_truncated_answer_is_flagged(monkeypatch):
     monkeypatch.setattr(llm_report.urllib.request, "urlopen", lambda *a, **k: R(_j.dumps(body).encode()))
     text, _ = llm_report.call_openrouter([{"role": "user", "content": "hi"}], "k")
     assert text.startswith("Half a sent") and "Cut off" in text
+
+
+def test_hedged_call_uses_backup_when_first_model_is_slow(monkeypatch):
+    import time as _t
+    monkeypatch.setattr(webapi, "HEDGE_AFTER_S", 0.3)
+    calls = []
+
+    def fake(messages, key, model, timeout=0, fallbacks=None):
+        calls.append(model)
+        if model == "slow/model:free":
+            _t.sleep(3)
+            return "slow answer", model
+        return "fast answer", model
+    monkeypatch.setattr(webapi.llm_report, "call_openrouter", fake)
+    t0 = _t.monotonic()
+    text, used = webapi._call([], "k", "slow/model:free", timeout=60)
+    assert text == "fast answer" and used == webapi.FALLBACK_CHAIN[0] and _t.monotonic() - t0 < 2
+    assert calls[0] == "slow/model:free" and len(calls) == 2
+
+
+def test_hedged_call_no_backup_when_first_model_is_fast(monkeypatch):
+    calls = []
+
+    def fake(messages, key, model, timeout=0, fallbacks=None):
+        calls.append(model)
+        return "quick", model
+    monkeypatch.setattr(webapi.llm_report, "call_openrouter", fake)
+    assert webapi._call([], "k", webapi.FALLBACK_CHAIN[0], timeout=60) == ("quick", webapi.FALLBACK_CHAIN[0])
+    assert len(calls) == 1
+
+
+def test_hedged_call_reports_error_when_all_fail(monkeypatch):
+    monkeypatch.setattr(webapi, "HEDGE_AFTER_S", 0.2)
+
+    def fake(messages, key, model, timeout=0, fallbacks=None):
+        raise webapi.llm_report.LLMError(f"{model} busy")
+    monkeypatch.setattr(webapi.llm_report, "call_openrouter", fake)
+    with pytest.raises(webapi.llm_report.LLMError, match="busy"):
+        webapi._call([], "k", webapi.FALLBACK_CHAIN[0], timeout=60)
