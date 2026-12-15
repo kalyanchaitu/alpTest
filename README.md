@@ -186,7 +186,7 @@ Tests: `pip install pytest && pytest -q`.
 
 1. Sign in at [vercel.com](https://vercel.com) with GitHub and click **Add New → Project**.
 2. Import `kalyanchaitu/alpTest`. Leave the framework preset as **Other** and the build settings empty; `vercel.json` already configures everything.
-3. Under **Environment Variables**, add `OPENROUTER_API_KEY` with your OpenRouter key. Optionally add `OPENROUTER_MODEL` to change the default model.
+3. Under **Environment Variables**, add `ANTHROPIC_API_KEY` (Claude API key from the Claude Console) and/or `OPENROUTER_API_KEY`. With the Claude key, Claude Haiku 5.5 is the default model (answers in seconds, paid per use, about $0.001–0.002 per report); Claude Sonnet 5.5 is also offered. If a Claude call fails, a free OpenRouter model answers instead. Optional: `ANTHROPIC_MODEL` or `OPENROUTER_MODEL` to change the default. Redeploy after changing a variable.
 4. Click **Deploy**. Every push to the branch redeploys automatically.
 
 Get an OpenRouter key: create a free account at [openrouter.ai](https://openrouter.ai) and create an API key. If requests fail with "No endpoints found matching your data policy", allow free models in OpenRouter **Settings → Privacy**.

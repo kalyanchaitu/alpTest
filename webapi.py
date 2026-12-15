@@ -13,8 +13,10 @@ POST /api/report   {payload, model}                          -> AI-drafted remed
 POST /api/chat     {payload, messages:[{role, content}], model} -> answer about the audit results
 
 Settings (environment variables, e.g. Vercel → Project → Settings → Environment Variables)
-OPENROUTER_API_KEY   enables the AI report and chat
-OPENROUTER_MODEL     optional default model id
+ANTHROPIC_API_KEY    enables Claude models (Claude Haiku 5.5 is then the default; fast, paid per use)
+ANTHROPIC_MODEL      optional default Claude model id
+OPENROUTER_API_KEY   enables the free OpenRouter models (also the backup if a Claude call fails)
+OPENROUTER_MODEL     optional default model id when no Claude key is set
 Only the server's key is used. Keys sent by the browser are ignored, so no user secret is ever handled.
 """
 from __future__ import annotations
@@ -93,9 +95,21 @@ def read_sample() -> pd.DataFrame:
 
 
 def api_key_from(headers: dict) -> tuple[str | None, str]:
-    """The server's own key only. Any key sent by the browser is ignored on purpose."""
+    """The server's own OpenRouter key only. Any key sent by the browser is ignored on purpose."""
     env = os.environ.get("OPENROUTER_API_KEY", "").strip()
     return (env or None), ("server" if env else "none")
+
+
+def anthropic_key() -> str | None:
+    """The server's own Claude API key (ANTHROPIC_API_KEY), if set."""
+    return os.environ.get("ANTHROPIC_API_KEY", "").strip() or None
+
+
+CLAUDE_MODELS = [
+    {"id": "claude-haiku-5-5", "name": "Claude Haiku 5.5 (fast)", "context": 200000},
+    {"id": "claude-sonnet-5-5", "name": "Claude Sonnet 5.5 (most thorough)", "context": 200000},
+]
+CLAUDE_TIMEOUT_S = 60   # Claude normally answers in seconds; leaves time for the free-model backup
 
 
 # --------------------------------------------------------------------------- audit
@@ -305,8 +319,16 @@ def list_models(fetch=_fetch_free_models) -> dict:
     default = env_default or next((d for d in PREFERRED_DEFAULTS if d in ids), ids[0] if ids else AUTO_MODEL["id"])
     if env_default and env_default not in ids and env_default != AUTO_MODEL["id"]:
         models = [{"id": env_default, "name": env_default, "context": None}] + models
-    return {"models": models + [AUTO_MODEL], "default": default, "source": source,
-            "server_key": bool(os.environ.get("OPENROUTER_API_KEY", "").strip())}
+    has_or = bool(os.environ.get("OPENROUTER_API_KEY", "").strip())
+    has_claude = bool(anthropic_key())
+    out = (models + [AUTO_MODEL]) if has_or or not has_claude else []
+    if has_claude:
+        env_claude = os.environ.get("ANTHROPIC_MODEL", "").strip()
+        default = env_claude if llm_report.is_claude(env_claude) else CLAUDE_MODELS[0]["id"]
+        extra = [] if any(m["id"] == default for m in CLAUDE_MODELS) else [{"id": default, "name": default, "context": None}]
+        out = extra + CLAUDE_MODELS + out
+    return {"models": out, "default": default, "source": source,
+            "server_key": has_or or has_claude, "claude": has_claude}
 
 
 # --------------------------------------------------------------------------- LLM
@@ -317,6 +339,16 @@ def _check_payload(body: dict) -> dict:
     if len(json.dumps(payload)) > MAX_PAYLOAD_BYTES:
         raise ApiError("The audit summary is too large to send to the model.")
     return payload
+
+
+def _require_key(key, model):
+    if not key and not anthropic_key():
+        raise ApiError("AI features are off: no API key is set on the server. "
+                       "Add ANTHROPIC_API_KEY or OPENROUTER_API_KEY in the deployment settings.", 503)
+    if llm_report.is_claude(model) and not anthropic_key():
+        raise ApiError("Claude models need ANTHROPIC_API_KEY on the server. Pick another model in Settings.", 400)
+    if not llm_report.is_claude(model) and not key:
+        raise ApiError("This model needs OPENROUTER_API_KEY on the server. Pick a Claude model in Settings.", 400)
 
 
 def _model(body: dict) -> str:
@@ -334,6 +366,22 @@ HEDGE_AFTER_S = 25   # if the chosen model has not answered by then, also ask th
 
 
 def _call(messages, key, model, timeout=LLM_TIMEOUT_S):
+    """Claude models go to the Claude API; if that fails and an OpenRouter key is set, the free models answer
+    instead with the time that is left. Other models go to OpenRouter (_call_openrouter)."""
+    if llm_report.is_claude(model):
+        start = time.monotonic()
+        try:
+            return llm_report.call_anthropic(messages, anthropic_key() or "", model,
+                                             timeout=min(timeout, CLAUDE_TIMEOUT_S))
+        except llm_report.LLMError:
+            left = int(timeout - (time.monotonic() - start))
+            if not key or left < 20:
+                raise
+            return _call_openrouter(messages, key, FALLBACK_CHAIN[0], timeout=left)
+    return _call_openrouter(messages, key, model, timeout)
+
+
+def _call_openrouter(messages, key, model, timeout=LLM_TIMEOUT_S):
     """Ask the chosen model (OpenRouter falls back to other free models if it is busy).
 
     Hedged request: free models are sometimes very slow, and a request held open for 90+ seconds can be dropped by
@@ -378,6 +426,8 @@ def _call(messages, key, model, timeout=LLM_TIMEOUT_S):
 
 def _single(messages, key, model, timeout=LLM_TIMEOUT_S):
     """Ask only the chosen model, with no fallback. Used for model comparisons ("fallback": false)."""
+    if llm_report.is_claude(model):
+        return llm_report.call_anthropic(messages, anthropic_key() or "", model, timeout=timeout)
     return llm_report.call_openrouter(messages, key, model, timeout=timeout)
 
 
@@ -449,10 +499,8 @@ def draft(body: dict, headers: dict, caller=None) -> dict:
     if caller is None and body.get("fallback") is False:
         caller = _single
     key, key_source = api_key_from(headers)
-    if not key:
-        raise ApiError("AI features are off: no OpenRouter API key is set on the server. "
-                       "Add OPENROUTER_API_KEY in the deployment settings.", 503)
     model = _model(body)
+    _require_key(key, model)
     passages = kb.retrieve(payload)
     try:
         out = _guarded(llm_report.build_messages(payload, passages), key, model, caller, "report", payload, passages,
@@ -485,10 +533,8 @@ def chat(body: dict, headers: dict, caller=None) -> dict:
                 "unknown_citations": [], "guardrails": guardrails.summary(gate["checks"], False)}
 
     key, key_source = api_key_from(headers)
-    if not key:
-        raise ApiError("AI features are off: no OpenRouter API key is set on the server. "
-                       "Add OPENROUTER_API_KEY in the deployment settings.", 503)
     model = _model(body)
+    _require_key(key, model)
     passages = kb.retrieve_for_question(history[-1]["content"])
     try:
         out = _guarded(llm_report.build_chat_messages(payload, history, passages), key, model, caller, "chat",

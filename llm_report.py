@@ -281,6 +281,79 @@ def call_openrouter(messages: list[dict], api_key: str, model: str = DEFAULT_MOD
     return text.strip(), data.get("model", model)
 
 
+# --------------------------------------------------------------------------- Claude API (direct)
+ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
+CLAUDE_MAX_TOKENS = 4096
+
+
+def is_claude(model: str) -> bool:
+    return str(model or "").startswith("claude-")
+
+
+def call_anthropic(messages: list[dict], api_key: str, model: str, timeout: int = 60,
+                   cancel: threading.Event | None = None) -> tuple[str, str]:
+    """Ask a Claude model through Anthropic's Messages API. Returns (text, model_used); raises LLMError."""
+    system = "\n\n".join(m["content"] for m in messages if m.get("role") == "system")
+    turns = [{"role": m["role"], "content": m["content"]} for m in messages if m.get("role") in ("user", "assistant")]
+    req_body = {"model": model, "max_tokens": CLAUDE_MAX_TOKENS, "temperature": 0.3, "messages": turns}
+    if system:
+        req_body["system"] = system
+    req = urllib.request.Request(ANTHROPIC_URL, data=json.dumps(req_body).encode(), method="POST", headers={
+        "x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
+    deadline = time.monotonic() + timeout
+
+    def fetch():
+        with urllib.request.urlopen(req, timeout=max(1.0, deadline - time.monotonic())) as resp:
+            chunks = []
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0 or (cancel is not None and cancel.is_set()):
+                    resp.close()
+                    raise concurrent.futures.TimeoutError()
+                try:
+                    resp.fp.raw._sock.settimeout(max(0.5, min(left, 5.0)))
+                except AttributeError:
+                    pass
+                try:
+                    chunk = resp.read1(65536)
+                except TimeoutError:
+                    continue
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            return json.loads(b"".join(chunks).decode())
+
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        data = pool.submit(fetch).result(timeout=timeout + 0.5)
+    except concurrent.futures.TimeoutError as e:
+        raise LLMError(f"Claude did not finish within {timeout} seconds. Try again.") from e
+    except urllib.error.HTTPError as e:
+        detail = ""
+        try:
+            detail = json.loads(e.read().decode()).get("error", {}).get("message", "")
+        except Exception:
+            pass
+        hints = {401: "The Claude API key was rejected. Check ANTHROPIC_API_KEY.",
+                 400: "The request was refused; if it mentions credit, add credit in the Claude Console.",
+                 404: "That Claude model is not available to this key.",
+                 429: "Too many requests to the Claude API. Wait a moment and try again.",
+                 529: "The Claude API is busy right now. Try again shortly."}
+        raise LLMError(f"Claude API error {e.code}: {detail or e.reason}. {hints.get(e.code, '')}".strip()) from e
+    except (urllib.error.URLError, TimeoutError) as e:
+        raise LLMError(f"Could not reach the Claude API: {getattr(e, 'reason', e)}") from e
+    finally:
+        pool.shutdown(wait=False)
+    if data.get("type") == "error":
+        raise LLMError(f"Claude API error: {(data.get('error') or {}).get('message', data)}")
+    text = "".join(b.get("text", "") for b in data.get("content") or [] if b.get("type") == "text")
+    if not text.strip():
+        raise LLMError("Claude returned an empty answer. Try again.")
+    if data.get("stop_reason") == "max_tokens":
+        text = text.rstrip() + "\n\n> **Cut off:** the model stopped before finishing this answer. Generate again."
+    return text.strip(), data.get("model", model)
+
+
 # --------------------------------------------------------------------------- number check
 _NUM = re.compile(r"(?<![\w.])[-+−]?\d+(?:\.\d+)?%?")
 

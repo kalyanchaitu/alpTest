@@ -27,6 +27,8 @@ def call(method, route, body=None, headers=None):
 def no_env_key(monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_MODEL", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_MODEL", raising=False)
 
 
 # --------------------------------------------------------------------------- audit
@@ -120,7 +122,7 @@ def payload():
 
 def test_report_needs_key():
     status, d = call("POST", "report", {"payload": payload()})
-    assert status == 503 and "no OpenRouter API key" in d["error"]
+    assert status == 503 and "no API key" in d["error"]
 
 
 def test_report_with_server_key_and_number_check(monkeypatch):
@@ -332,3 +334,79 @@ def test_cancel_stops_a_running_request(monkeypatch):
     assert _t.monotonic() - t0 < 2
     srv.shutdown()
 
+
+
+# --------------------------------------------------------------------------- Claude API
+def test_claude_models_listed_first_and_default_when_key_set(monkeypatch):
+    webapi._models_cache.update(at=0.0, models=None)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ak")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    m = webapi.list_models(fetch=lambda: [{"id": "x/y:free", "name": "X Y", "context": 1000}])
+    ids = [x["id"] for x in m["models"]]
+    assert ids[:2] == ["claude-haiku-5-5", "claude-sonnet-5-5"] and "x/y:free" in ids
+    assert m["default"] == "claude-haiku-5-5" and m["claude"] is True and m["server_key"] is True
+    webapi._models_cache.update(at=0.0, models=None)
+
+
+def test_claude_only_key_hides_free_models(monkeypatch):
+    webapi._models_cache.update(at=0.0, models=None)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ak")
+    m = webapi.list_models(fetch=lambda: [{"id": "x/y:free", "name": "X Y", "context": 1000}])
+    assert [x["id"] for x in m["models"]] == ["claude-haiku-5-5", "claude-sonnet-5-5"]
+    webapi._models_cache.update(at=0.0, models=None)
+
+
+def test_claude_model_needs_claude_key(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    status, d = call("POST", "report", {"payload": payload(), "model": "claude-haiku-5-5"})
+    assert status == 400 and "ANTHROPIC_API_KEY" in d["error"]
+
+
+def test_claude_call_routes_to_anthropic(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ak")
+    seen = {}
+
+    def fake_anthropic(messages, key, model, timeout=60, cancel=None):
+        seen.update(key=key, model=model)
+        return "fast answer", model
+    monkeypatch.setattr(llm_report, "call_anthropic", fake_anthropic)
+    monkeypatch.setattr(llm_report, "call_openrouter", lambda *a, **k: pytest.fail("should not use OpenRouter"))
+    assert webapi._call([], None, "claude-haiku-5-5") == ("fast answer", "claude-haiku-5-5")
+    assert seen == {"key": "ak", "model": "claude-haiku-5-5"}
+
+
+def test_claude_failure_falls_back_to_free_model(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "ak")
+
+    def broken(*a, **k):
+        raise llm_report.LLMError("Claude API error 529")
+    monkeypatch.setattr(llm_report, "call_anthropic", broken)
+    monkeypatch.setattr(llm_report, "call_openrouter",
+                        lambda messages, key, model, timeout=None, fallbacks=None, cancel=None: ("free answer", model))
+    text, used = webapi._call([], "k", "claude-haiku-5-5", timeout=85)
+    assert text == "free answer" and used == webapi.FALLBACK_CHAIN[0]
+    with pytest.raises(llm_report.LLMError):   # no OpenRouter key: the Claude error is shown
+        webapi._call([], None, "claude-haiku-5-5", timeout=85)
+
+
+def test_anthropic_request_shape(monkeypatch):
+    sent = {}
+
+    class Resp:
+        def __init__(self, body): self.body = body; self.fp = None
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read1(self, n):
+            b, self.body = self.body, b""
+            return b
+        def close(self): pass
+
+    def fake_urlopen(req, timeout=None):
+        sent["headers"] = dict(req.header_items()); sent["body"] = json.loads(req.data)
+        return Resp(json.dumps({"content": [{"type": "text", "text": "Hello"}], "model": "claude-haiku-5-5",
+                                "stop_reason": "end_turn"}).encode())
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    msgs = [{"role": "system", "content": "Be careful."}, {"role": "user", "content": "Hi"}]
+    assert llm_report.call_anthropic(msgs, "ak", "claude-haiku-5-5", timeout=10) == ("Hello", "claude-haiku-5-5")
+    assert sent["body"]["system"] == "Be careful." and sent["body"]["messages"] == [{"role": "user", "content": "Hi"}]
+    assert sent["headers"]["X-api-key"] == "ak" and "Anthropic-version" in sent["headers"]
