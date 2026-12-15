@@ -348,7 +348,8 @@ def call_anthropic(messages: list[dict], api_key: str, model: str, timeout: int 
         raise LLMError(f"Claude API error: {(data.get('error') or {}).get('message', data)}")
     text = "".join(b.get("text", "") for b in data.get("content") or [] if b.get("type") == "text")
     if not text.strip():
-        raise LLMError("Claude returned an empty answer. Try again.")
+        kinds = ",".join(str(b.get("type")) for b in data.get("content") or []) or "none"
+        raise LLMError(f"Claude returned no text (stop reason: {data.get('stop_reason')}; blocks: {kinds}). Try again.")
     if data.get("stop_reason") == "max_tokens":
         text = text.rstrip() + "\n\n> **Cut off:** the model stopped before finishing this answer. Generate again."
     return text.strip(), data.get("model", model)
