@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import concurrent.futures
 import json
+import threading
+import time
 import re
 import urllib.error
 import urllib.request
@@ -59,7 +61,7 @@ Rules:
 - A flag is a screening signal, not proof of discrimination: say "potential adverse impact" and recommend investigation.
 - If non_default_settings or data_quality lists anything, mention it in the executive summary.
 - This is not legal advice; say so once in the closing section.
-- Keep it under about 800 words.
+- Keep it under about 600 words: short paragraphs, no repetition.
 
 Use exactly these sections:
 ## Executive summary
@@ -199,7 +201,8 @@ class Draft:
 
 
 def call_openrouter(messages: list[dict], api_key: str, model: str = DEFAULT_MODEL,
-                    timeout: int = TIMEOUT_S, fallbacks: list[str] | None = None) -> tuple[str, str]:
+                    timeout: int = TIMEOUT_S, fallbacks: list[str] | None = None,
+                    cancel: threading.Event | None = None) -> tuple[str, str]:
     """Return (text, model_used). Raises LLMError with a readable message.
 
     `fallbacks` are tried by OpenRouter, in order, if `model` is busy or unavailable (free models often are).
@@ -212,15 +215,36 @@ def call_openrouter(messages: list[dict], api_key: str, model: str = DEFAULT_MOD
     req = urllib.request.Request(API_URL, data=body, method="POST", headers={
         "Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
         "HTTP-Referer": "https://github.com/kalyanchaitu/alpTest", "X-Title": "AI Bias Audit Dashboard"})
-    def fetch():
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode())
+    deadline = time.monotonic() + timeout
 
-    # OpenRouter sends keep-alive bytes while a model is working, so a socket timeout alone never fires.
-    # A wall-clock deadline makes sure we answer before the hosting platform cuts the request off.
+    def fetch():
+        # OpenRouter sends keep-alive bytes while a model is working, so a socket timeout alone never fires.
+        # Read in small pieces and stop at the deadline (or when cancelled), closing the connection, so no
+        # request is left running after we have answered: a lingering one can hold the reply past the
+        # hosting platform's limit.
+        with urllib.request.urlopen(req, timeout=max(1.0, deadline - time.monotonic())) as resp:
+            chunks = []
+            while True:
+                left = deadline - time.monotonic()
+                if left <= 0 or (cancel is not None and cancel.is_set()):
+                    resp.close()
+                    raise concurrent.futures.TimeoutError()
+                try:
+                    resp.fp.raw._sock.settimeout(max(0.5, min(left, 5.0)))
+                except AttributeError:
+                    pass
+                try:
+                    chunk = resp.read1(65536)
+                except TimeoutError:      # no bytes for a few seconds: check the deadline and keep waiting
+                    continue
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            return json.loads(b"".join(chunks).decode())
+
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
     try:
-        data = pool.submit(fetch).result(timeout=timeout)
+        data = pool.submit(fetch).result(timeout=timeout + 0.5)
     except concurrent.futures.TimeoutError as e:
         raise LLMError(f"The model did not finish within {timeout} seconds (free models are sometimes slow). "
                        "Try again in a minute, or pick another model in Settings.") from e

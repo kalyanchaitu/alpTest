@@ -242,7 +242,7 @@ def test_hedged_call_uses_backup_when_first_model_is_slow(monkeypatch):
     monkeypatch.setattr(webapi, "HEDGE_AFTER_S", 0.3)
     calls = []
 
-    def fake(messages, key, model, timeout=0, fallbacks=None):
+    def fake(messages, key, model, timeout=0, fallbacks=None, cancel=None):
         calls.append(model)
         if model == "slow/model:free":
             _t.sleep(3)
@@ -258,7 +258,7 @@ def test_hedged_call_uses_backup_when_first_model_is_slow(monkeypatch):
 def test_hedged_call_no_backup_when_first_model_is_fast(monkeypatch):
     calls = []
 
-    def fake(messages, key, model, timeout=0, fallbacks=None):
+    def fake(messages, key, model, timeout=0, fallbacks=None, cancel=None):
         calls.append(model)
         return "quick", model
     monkeypatch.setattr(webapi.llm_report, "call_openrouter", fake)
@@ -269,8 +269,65 @@ def test_hedged_call_no_backup_when_first_model_is_fast(monkeypatch):
 def test_hedged_call_reports_error_when_all_fail(monkeypatch):
     monkeypatch.setattr(webapi, "HEDGE_AFTER_S", 0.2)
 
-    def fake(messages, key, model, timeout=0, fallbacks=None):
+    def fake(messages, key, model, timeout=0, fallbacks=None, cancel=None):
         raise webapi.llm_report.LLMError(f"{model} busy")
     monkeypatch.setattr(webapi.llm_report, "call_openrouter", fake)
     with pytest.raises(webapi.llm_report.LLMError, match="busy"):
         webapi._call([], "k", webapi.FALLBACK_CHAIN[0], timeout=60)
+
+
+def _keepalive_server():
+    """A fake OpenRouter that sends headers, then one keep-alive byte every 0.2 s and never finishes."""
+    import http.server
+    import socketserver
+    import threading as _th
+    import time as _t
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            try:
+                for _ in range(200):
+                    self.wfile.write(b" ")
+                    self.wfile.flush()
+                    _t.sleep(0.2)
+            except (BrokenPipeError, ConnectionResetError):
+                H.closed_early = True
+
+        def log_message(self, *a):
+            pass
+    H.closed_early = False
+    srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), H)
+    srv.daemon_threads = True
+    _th.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, H
+
+
+def test_request_stops_at_deadline_despite_keepalive_bytes(monkeypatch):
+    import time as _t
+    srv, H = _keepalive_server()
+    monkeypatch.setattr(webapi.llm_report, "API_URL", f"http://127.0.0.1:{srv.server_address[1]}/")
+    t0 = _t.monotonic()
+    with pytest.raises(webapi.llm_report.LLMError, match="did not finish"):
+        webapi.llm_report.call_openrouter([{"role": "user", "content": "x"}], "k", "m", timeout=2)
+    assert _t.monotonic() - t0 < 3.5
+    _t.sleep(0.6)
+    assert H.closed_early   # the connection was closed, not left running
+    srv.shutdown()
+
+
+def test_cancel_stops_a_running_request(monkeypatch):
+    import threading as _th
+    import time as _t
+    srv, H = _keepalive_server()
+    monkeypatch.setattr(webapi.llm_report, "API_URL", f"http://127.0.0.1:{srv.server_address[1]}/")
+    cancel = _th.Event()
+    _th.Timer(0.6, cancel.set).start()
+    t0 = _t.monotonic()
+    with pytest.raises(webapi.llm_report.LLMError):
+        webapi.llm_report.call_openrouter([{"role": "user", "content": "x"}], "k", "m", timeout=30, cancel=cancel)
+    assert _t.monotonic() - t0 < 2
+    srv.shutdown()

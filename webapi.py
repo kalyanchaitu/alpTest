@@ -22,6 +22,7 @@ from __future__ import annotations
 import concurrent.futures
 import io
 import json
+import threading
 import math
 import os
 import time
@@ -43,7 +44,7 @@ MAX_CSV_BYTES = 4_000_000
 MAX_PAYLOAD_BYTES = 80_000
 MAX_TURNS = 12
 MAX_MESSAGE_CHARS = 4_000
-LLM_TIMEOUT_S = 105  # Vercel stops the function at 120 s (vercel.json); leave room to reply
+LLM_TIMEOUT_S = 85   # Vercel stops the function at 120 s (vercel.json); answer well before that
 
 # Shown if OpenRouter's model list can't be fetched. Checked against OpenRouter's list on 7 Dec 2026.
 FALLBACK_MODELS = [
@@ -329,7 +330,7 @@ FALLBACK_CHAIN = ["nvidia/nemotron-3.5-lightning:free", "google/gemma-4-26b-a4b-
                   "nvidia/nemotron-3.5-super-vl:free"]
 
 
-HEDGE_AFTER_S = 30   # if the chosen model has not answered by then, also ask the next free model
+HEDGE_AFTER_S = 25   # if the chosen model has not answered by then, also ask the next free model
 
 
 def _call(messages, key, model, timeout=LLM_TIMEOUT_S):
@@ -342,10 +343,11 @@ def _call(messages, key, model, timeout=LLM_TIMEOUT_S):
     if not fallbacks or timeout < HEDGE_AFTER_S + 20:
         return llm_report.call_openrouter(messages, key, model, timeout=timeout, fallbacks=fallbacks)
     start = time.monotonic()
+    cancel = threading.Event()   # set when we answer, so the other request stops at once
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
     errors: list[Exception] = []
     try:
-        pending = {pool.submit(llm_report.call_openrouter, messages, key, model, timeout, fallbacks)}
+        pending = {pool.submit(llm_report.call_openrouter, messages, key, model, timeout, fallbacks, cancel)}
         hedged = False
         while pending:
             left = timeout - (time.monotonic() - start)
@@ -364,12 +366,13 @@ def _call(messages, key, model, timeout=LLM_TIMEOUT_S):
                 left = int(timeout - (time.monotonic() - start))
                 if left >= 15:
                     backup = fallbacks[0]
-                    pending.add(pool.submit(llm_report.call_openrouter, messages, key, backup, left, fallbacks[1:]))
+                    pending.add(pool.submit(llm_report.call_openrouter, messages, key, backup, left, fallbacks[1:], cancel))
         if errors and not pending:   # every model failed: show the last reason
             raise errors[-1]
         raise llm_report.LLMError(f"The model did not finish within {timeout} seconds (free models are sometimes "
                                   "slow). Try again in a minute, or pick another model in Settings.")
     finally:
+        cancel.set()
         pool.shutdown(wait=False)
 
 
@@ -378,8 +381,8 @@ def _single(messages, key, model, timeout=LLM_TIMEOUT_S):
     return llm_report.call_openrouter(messages, key, model, timeout=timeout)
 
 
-RETRY_IF_ELAPSED_UNDER_S = 55   # a retry needs time left inside the 120 s function limit
-FUNCTION_BUDGET_S = 112
+RETRY_IF_ELAPSED_UNDER_S = 50   # a retry needs time left inside the 120 s function limit
+FUNCTION_BUDGET_S = 100
 
 
 def _guarded(messages, key, model, caller, kind, payload, passages, input_checks):
