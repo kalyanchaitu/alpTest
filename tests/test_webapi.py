@@ -331,3 +331,35 @@ def test_cancel_stops_a_running_request(monkeypatch):
         webapi.llm_report.call_openrouter([{"role": "user", "content": "x"}], "k", "m", timeout=30, cancel=cancel)
     assert _t.monotonic() - t0 < 2
     srv.shutdown()
+
+
+def test_vercel_handler_streams_keepalive_for_slow_routes(monkeypatch):
+    """The Vercel entry point sends headers at once and spaces while the AI works, then valid JSON."""
+    import http.server
+    import importlib.util
+    import threading as _th
+    import time as _t
+    spec = importlib.util.spec_from_file_location("vercel_index", "api/index.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    monkeypatch.setattr(mod, "KEEPALIVE_S", 0.2)
+
+    def slow_handle(method, route, headers, body):
+        _t.sleep(1.0)
+        return 502, "application/json", b'{"error": "slow model"}'
+    monkeypatch.setattr(mod.webapi, "handle", slow_handle)
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), mod.handler)
+    _th.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        import http.client
+        c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=5)
+        t0 = _t.monotonic()
+        c.request("POST", "/api/index?route=report", body=b"{}", headers={"Content-Type": "application/json"})
+        r = c.getresponse()
+        assert r.status == 200 and _t.monotonic() - t0 < 0.5      # headers arrive before the work is done
+        first = r.read1(1)
+        assert first == b" "                                        # keep-alive bytes while working
+        rest = r.read()
+        assert json.loads(first + rest) == {"error": "slow model"}  # still valid JSON
+    finally:
+        srv.shutdown()
