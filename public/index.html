@@ -23,9 +23,8 @@
     <div class="nav-label">Audit</div>
     <div class="nav" id="nav">
       <a href="#overview" data-view="overview" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.8"/><rect x="11" y="3" width="6" height="6" rx="1.8"/><rect x="3" y="11" width="6" height="6" rx="1.8"/><rect x="11" y="11" width="6" height="6" rx="1.8"/></svg><span>Overview</span></a>
-      <a href="#groups" data-view="groups" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5"/></svg><span>Group comparison</span></a>
-      <a href="#odds" data-view="odds" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><circle cx="7" cy="10" r="4"/><circle cx="13" cy="10" r="4"/></svg><span>Equalized odds</span></a>
-      <a href="#distribution" data-view="distribution" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M3 8h14M3 13h14M8 3v14M13 3v14"/></svg><span>Distribution</span></a>
+      <a href="#groups" data-view="groups" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M4 16V9M10 16V4M16 16v-5"/></svg><span>Group details</span></a>
+      <a href="#distribution" data-view="distribution" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><rect x="3" y="3" width="14" height="14" rx="2"/><path d="M3 8h14M3 13h14M8 3v14M13 3v14"/></svg><span>Where it happens</span></a>
       <a href="#datacheck" data-view="datacheck" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M3 5h14M3 10h9M3 15h6"/><path d="m12.5 14.5 2 2 3.5-4"/></svg><span>Data check</span></a>
       <a href="#report" data-view="report" class="nav-item"><svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><path d="M5 2.5h7l3.5 3.5v11.5h-10.5z"/><path d="M8 10h5M8 13h5"/></svg><span>Remediation report</span></a>
     </div>
@@ -134,7 +133,7 @@
             <h2 id="lp-how">How it works</h2>
             <ol class="lp-steps">
               <li><span class="st-n">1</span><div><h3>Upload the ratings</h3><p>One row per employee: the AI recommendation, the reference rating, and gender, age group or region. Names and IDs are stripped before anything is sent.</p></div></li>
-              <li><span class="st-n">2</span><div><h3>See where groups differ</h3><p>A headline and four fairness checks per dimension, then group comparison, equalized odds, distribution and data check pages.</p></div></li>
+              <li><span class="st-n">2</span><div><h3>See where groups differ</h3><p>An overview of every dimension, then four fairness checks and the charts behind them for each one, where the gap shows up, and a check of the data.</p></div></li>
               <li><span class="st-n">3</span><div><h3>Act on the report</h3><p>Prioritised actions with owners, deadlines and success criteria, a follow-up audit date and reviewer sign-off. Drafted with AI and checked by guardrails.</p></div></li>
             </ol>
           </section>
@@ -172,52 +171,55 @@
       <section id="view-overview" class="view" hidden>
         <p class="ov-line" id="ov-line"></p>
         <div id="notices"></div>
-        <div class="kpis ov-kpis" id="ov-kpis"></div>
         <div class="banner" id="ov-banner"></div>
         <div class="card">
-          <div class="card-head"><div><h2>Fairness checks</h2><p class="card-sub">Four checks for the selected dimension, each against its threshold.</p></div>
-            <button type="button" class="btn ghost sm" id="thr-edit">Change thresholds</button></div>
-          <div id="flag-table"></div>
-          <p class="hint">A flag signals a disparity to investigate, not proof of discrimination.</p>
-          <div id="ov-small"></div>
+          <div class="card-head"><div><h2>Results by dimension</h2><p class="card-sub">Each dimension is tested with four fairness checks. Select a row for the charts and figures behind it.</p></div></div>
+          <div id="dim-summary"></div>
         </div>
-        <div class="row simple-actions">
-          <button type="button" class="btn" id="see-details">See group comparison</button>
-          <button type="button" class="btn primary" id="simple-report">Generate report</button>
+        <div class="card how">
+          <h2>The four checks</h2>
+          <div class="how-grid" id="how-grid"></div>
+          <p class="hint">A flag signals a disparity to investigate, not proof of discrimination. Thresholds can be changed in Settings.</p>
         </div>
       </section>
 
       <section id="view-groups" class="view" hidden>
-        <div class="grid2 wide-left">
-          <div class="card">
-            <div class="card-head"><div><h2>A · Top-rating rate by group</h2><p class="card-sub" id="readout"></p></div></div>
-            <div id="dim-chart"></div>
-          </div>
-          <div class="card">
-            <div class="card-head"><div><h2>B · Disparate impact ratio</h2><p class="card-sub" id="di-sub"></p></div></div>
-            <div id="di-chart"></div>
-          </div>
-        </div>
+        <div class="banner" id="gd-banner"></div>
         <div class="card">
-          <div class="card-head"><h2>Group-level detail</h2></div>
-          <div id="dim-table"></div>
-          <p class="hint">Red: below the fairness threshold. Blue: within it. Grey: too few people to judge.</p>
+          <div class="card-head"><div><h2>Fairness checks</h2><p class="card-sub" id="gd-sub"></p></div>
+            <button type="button" class="btn ghost sm" id="thr-edit">Change thresholds</button></div>
+          <div id="flag-table"></div>
+          <div id="ov-small"></div>
         </div>
-      </section>
 
-      <section id="view-odds" class="view" hidden>
-        <div class="info-box" id="odds-explain"></div>
-        <div class="kpis two" id="odds-metrics"></div>
-        <div class="card" id="p-odds"></div>
+        <h2 class="sec-h" id="sec-rates">Who gets top ratings</h2>
+        <div class="card">
+          <p class="card-sub" id="readout"></p>
+          <div id="dim-chart"></div>
+        </div>
+
+        <h2 class="sec-h" id="sec-odds">Are strong performers treated alike?</h2>
+        <div class="card">
+          <p class="card-sub" id="odds-explain"></p>
+          <div id="p-odds"></div>
+        </div>
+
+        <h2 class="sec-h" id="sec-table">All figures by group</h2>
+        <div class="card">
+          <div id="dim-table"></div>
+          <p class="hint">Red: below the fairness threshold. Amber: monitor. Blue: within it. Grey: too few people to judge.</p>
+        </div>
       </section>
 
       <section id="view-distribution" class="view" hidden>
+        <p class="page-q">Where does the gap show up? By function, by rating band, and in average scores.</p>
         <div class="card" id="p-heat"></div>
         <div class="card" id="p-mix"></div>
         <div class="card" id="p-scores"></div>
       </section>
 
       <section id="view-datacheck" class="view" hidden>
+        <p class="page-q">Can we trust the input? What was loaded, what was left out and why.</p>
         <div class="kpis" id="dc-kpis"></div>
         <div id="dc-quality"></div>
         <div class="grid2">
@@ -246,7 +248,6 @@
         <div id="report-notices"></div>
         <div id="draft-status" class="progress" hidden></div>
         <div id="draft-out"></div>
-        <div class="card" id="success-card" hidden></div>
         <details class="card quiet">
           <summary>What the AI receives</summary>
           <p class="card-sub">Two things are sent: the group-level audit figures, and the reference passages retrieved for these findings. No names, IDs or individual ratings leave the dashboard. Every number and citation in the AI's reply is checked against what was sent.</p>
@@ -294,8 +295,6 @@
   <form method="dialog" class="settings">
     <div class="drawer-head"><h2 id="settings-title">Audit settings</h2><button class="icon-btn" value="close" aria-label="Close">✕</button></div>
     <fieldset><legend>Compare groups by <span class="muted">(up to 3)</span></legend><div id="dims" class="checks"></div></fieldset>
-    <fieldset id="dept-wrap" hidden><legend><label for="dept">Department</label></legend><select id="dept"></select></fieldset>
-    <fieldset><legend>Top rating means</legend><div id="top-opts" class="checks"></div></fieldset>
     <fieldset><legend>Reference rating comes from</legend><div id="ref-opts" class="checks"></div>
       <p class="hint">Either way it must be made without seeing the AI recommendation. This changes the wording and caveats, not the figures.</p></fieldset>
     <fieldset id="thr-set">

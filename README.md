@@ -63,16 +63,25 @@ The assistant uses the same library for policy questions ("Can employees appeal 
 
 ## What it shows
 
-Six pages, following the team's Review 2 build specification. A dimension bar (Gender / Age group / Region), a function filter and the top-rating choice sit above the first four and update all of them.
+Five pages, each answering one question. A bar above the first three pages sets the function filter and what counts as a top rating; Group details and Where it happens also have a dimension switch (Gender / Age group / Region).
 
-- **Overview:** "Auditing AI recommendations by Gender · 1,000 employees · 2 groups", four KPI cards (employees audited, flags raised out of 4, lowest disparate impact ratio, largest true positive rate gap), a headline banner naming the most affected group, and a flag table: metric, value, threshold, status and groups involved for the four checks (statistical parity difference, disparate impact ratio, equal opportunity difference, false positive rate difference). Groups below the minimum size are noted, not flagged.
-- **Group comparison:** chart A, top-rating rate by group (red below the fairness line, blue within it, grey too few, amber to monitor) with the reference rating's rate alongside; chart B, disparate impact ratio by group against the threshold; and the group table with significance.
-- **Equalized odds:** a plain-language explainer, the equal opportunity and false positive rate differences, and chart C, true and false positive rates by group with counts on hover.
-- **Distribution:** chart D, a heatmap of the AI's top-rating rate by function × group (n/a under the minimum group size); chart E, the rating-band mix for the AI recommendation and the reference rating; chart F, average scores side by side.
-- **Data check:** rows loaded, audited and left out, personal columns removed, data-quality findings, group sizes, missing values per column, the audit settings, a 50-row preview and a download of the data as audited (personal columns removed).
+- **Overview: is there a problem?** A one-line verdict across all dimensions ("Possible bias in 2 of 3 dimensions. Most affected: women (0.75) and employees aged 45+ (0.65)"), then one row per dimension: most affected group, top-rating ratio, how many of the four checks are flagged, and status. Select a row to open its details. A short guide explains the four checks.
+- **Group details: which groups, and why?** For one dimension: a headline, the four checks (plain name first, IBM AIF360 / Fairlearn name underneath, with result, threshold, status and groups involved), then "Who gets top ratings" (AI top-rating rate per group with the fairness line and the reference rating's rate alongside), "Are strong performers treated alike?" (true and false positive rates by group, counts on hover), and all figures by group with significance.
+- **Where it happens:** the AI's top-rating rate by function × group (n/a under the minimum group size), the rating-band mix for the AI recommendation and the reference rating, and average scores side by side.
+- **Data check: can we trust the input?** Rows loaded, audited and left out, personal columns removed, data-quality findings, group sizes, missing values per column, the audit settings, a 50-row preview and a download of the data as audited.
+
+The four checks, in plain words:
+
+| Check | Question | Metric name | Flag when |
+|---|---|---|---|
+| Top-rating gap | Do all groups get top ratings at a similar rate? | Statistical parity difference | Above 10 points |
+| Top-rating ratio | Does any group get top ratings less than 80% as often as the most-favoured group? | Disparate impact ratio (four-fifths rule) | Below 0.80 |
+| Strong performers missed | Among people the reference rates highly, does the AI recommend fewer in some groups? | Equal opportunity difference | Above 10 points |
+| Others favoured | Among everyone else, does the AI still recommend more in some groups? | False positive rate difference | Above 10 points |
+
 - **Remediation report:** an AI-drafted narrative (executive summary, findings, likely causes, actions table with owners and timing, monitoring), a rule-based report that always works, and downloads (.md report, .csv metrics).
 - **Ask the model:** a chat about the results, with suggested questions.
-- **Settings:** compare up to three dimensions, filter to one department, choose what counts as a top rating and where the reference rating comes from, adjust all four thresholds with sliders (disparate impact ratio, statistical parity difference, equal opportunity and false positive rate differences, minimum group size) or reset them to the charter defaults, and pick the model.
+- **Settings:** choose up to three dimensions and where the reference rating comes from, adjust all four thresholds with sliders (disparate impact ratio, statistical parity difference, equal opportunity and false positive rate differences, minimum group size) or reset them to the charter defaults, and pick the model.
 
 ## AI guardrails
 
