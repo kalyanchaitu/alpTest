@@ -410,3 +410,6 @@ def test_anthropic_request_shape(monkeypatch):
     assert llm_report.call_anthropic(msgs, "ak", "claude-haiku-5-5", timeout=10) == ("Hello", "claude-haiku-5-5")
     assert sent["body"]["system"] == "Be careful." and sent["body"]["messages"] == [{"role": "user", "content": "Hi"}]
     assert sent["headers"]["X-api-key"] == "ak" and "Anthropic-version" in sent["headers"]
+    assert sent["body"]["thinking"] == {"type": "disabled"} and "temperature" not in sent["body"]
+    llm_report.call_anthropic(msgs, "ak", "claude-sonnet-5-5", timeout=10)
+    assert "thinking" not in sent["body"]

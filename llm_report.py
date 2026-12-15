@@ -283,7 +283,7 @@ def call_openrouter(messages: list[dict], api_key: str, model: str = DEFAULT_MOD
 
 # --------------------------------------------------------------------------- Claude API (direct)
 ANTHROPIC_URL = "https://api.anthropic.com/v1/messages"
-CLAUDE_MAX_TOKENS = 4096
+CLAUDE_MAX_TOKENS = 16000   # covers thinking plus the answer on Claude 5.5 models
 
 
 def is_claude(model: str) -> bool:
@@ -298,6 +298,10 @@ def call_anthropic(messages: list[dict], api_key: str, model: str, timeout: int 
     req_body = {"model": model, "max_tokens": CLAUDE_MAX_TOKENS, "messages": turns}   # no temperature: newer Claude models reject it
     if system:
         req_body["system"] = system
+    if "haiku" in model:
+        # Haiku 5.5 thinks by default; this short writing task is faster without it. Sonnet 5.5 cannot turn
+        # thinking off (it returns a 400 error), so it keeps adaptive thinking.
+        req_body["thinking"] = {"type": "disabled"}
     req = urllib.request.Request(ANTHROPIC_URL, data=json.dumps(req_body).encode(), method="POST", headers={
         "x-api-key": api_key, "anthropic-version": "2023-06-01", "content-type": "application/json"})
     deadline = time.monotonic() + timeout
