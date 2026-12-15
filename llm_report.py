@@ -260,7 +260,7 @@ def call_openrouter(messages: list[dict], api_key: str, model: str = DEFAULT_MOD
                       "models in OpenRouter → Settings → Privacy.",
                  429: "The free models are busy right now, or the daily free limit (about 50 requests) is used up. "
                       "Wait a minute and try again, or pick another model in Settings."}
-        raise LLMError(f"OpenRouter error {e.code}: {detail or e.reason}. {hints.get(e.code, '')}".strip()) from e
+        raise LLMError(f"OpenRouter error {e.code}: {detail.rstrip(".") or e.reason}. {hints.get(e.code, '')}".strip()) from e
     except (urllib.error.URLError, TimeoutError) as e:
         raise LLMError(f"Could not reach OpenRouter: {getattr(e, 'reason', e)}") from e
     finally:
@@ -295,7 +295,7 @@ def call_anthropic(messages: list[dict], api_key: str, model: str, timeout: int 
     """Ask a Claude model through Anthropic's Messages API. Returns (text, model_used); raises LLMError."""
     system = "\n\n".join(m["content"] for m in messages if m.get("role") == "system")
     turns = [{"role": m["role"], "content": m["content"]} for m in messages if m.get("role") in ("user", "assistant")]
-    req_body = {"model": model, "max_tokens": CLAUDE_MAX_TOKENS, "temperature": 0.3, "messages": turns}
+    req_body = {"model": model, "max_tokens": CLAUDE_MAX_TOKENS, "messages": turns}   # no temperature: newer Claude models reject it
     if system:
         req_body["system"] = system
     req = urllib.request.Request(ANTHROPIC_URL, data=json.dumps(req_body).encode(), method="POST", headers={
@@ -339,7 +339,7 @@ def call_anthropic(messages: list[dict], api_key: str, model: str, timeout: int 
                  404: "That Claude model is not available to this key.",
                  429: "Too many requests to the Claude API. Wait a moment and try again.",
                  529: "The Claude API is busy right now. Try again shortly."}
-        raise LLMError(f"Claude API error {e.code}: {detail or e.reason}. {hints.get(e.code, '')}".strip()) from e
+        raise LLMError(f"Claude API error {e.code}: {detail.rstrip(".") or e.reason}. {hints.get(e.code, '')}".strip()) from e
     except (urllib.error.URLError, TimeoutError) as e:
         raise LLMError(f"Could not reach the Claude API: {getattr(e, 'reason', e)}") from e
     finally:
