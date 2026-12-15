@@ -172,10 +172,7 @@
         <p class="ov-line" id="ov-line"></p>
         <div id="notices"></div>
         <div class="banner" id="ov-banner"></div>
-        <div class="card">
-          <div class="card-head"><div><h2>Results by dimension</h2><p class="card-sub">Each dimension is tested with four fairness checks. Select a row for the charts and figures behind it.</p></div></div>
-          <div id="dim-summary"></div>
-        </div>
+        <div class="dim-cards" id="dim-summary"></div>
         <div class="card how">
           <h2>The four checks</h2>
           <div class="how-grid" id="how-grid"></div>
@@ -184,31 +181,29 @@
       </section>
 
       <section id="view-groups" class="view" hidden>
+        <div class="gd-head"><p id="gd-sub"></p><button type="button" class="btn ghost sm" id="thr-edit">Change thresholds</button></div>
         <div class="banner" id="gd-banner"></div>
-        <div class="card">
-          <div class="card-head"><div><h2>Fairness checks</h2><p class="card-sub" id="gd-sub"></p></div>
-            <button type="button" class="btn ghost sm" id="thr-edit">Change thresholds</button></div>
-          <div id="flag-table"></div>
-          <div id="ov-small"></div>
+        <div id="ov-small"></div>
+        <div class="gd-grid">
+          <section class="card qpanel" id="sec-rates" aria-labelledby="q1">
+            <h2 id="q1">Who gets top ratings?</h2>
+            <div class="qchecks" id="q-rates"></div>
+            <p class="q-read" id="readout"></p>
+            <div id="dim-chart"></div>
+          </section>
+          <section class="card qpanel" id="sec-odds" aria-labelledby="q2">
+            <h2 id="q2">Are strong performers treated alike?</h2>
+            <div class="qchecks" id="q-odds"></div>
+            <p class="q-read" id="odds-explain"></p>
+            <div id="p-odds"></div>
+            <p class="hint" id="odds-caveat"></p>
+          </section>
         </div>
-
-        <h2 class="sec-h" id="sec-rates">Who gets top ratings</h2>
-        <div class="card">
-          <p class="card-sub" id="readout"></p>
-          <div id="dim-chart"></div>
-        </div>
-
-        <h2 class="sec-h" id="sec-odds">Are strong performers treated alike?</h2>
-        <div class="card">
-          <p class="card-sub" id="odds-explain"></p>
-          <div id="p-odds"></div>
-        </div>
-
-        <h2 class="sec-h" id="sec-table">All figures by group</h2>
-        <div class="card">
+        <details class="card more" id="sec-table">
+          <summary><h2>All figures by group</h2><span class="muted small">Exact rates, ratios and whether each gap is likely real</span></summary>
           <div id="dim-table"></div>
           <p class="hint">Red: below the fairness threshold. Amber: monitor. Blue: within it. Grey: too few people to judge.</p>
-        </div>
+        </details>
       </section>
 
       <section id="view-distribution" class="view" hidden>

@@ -71,7 +71,7 @@ function toast(msg) {
 function skeleton() {
   ["empty", ...Object.keys(TITLES)].forEach((v) => { $(`#view-${v}`).hidden = v !== "overview"; });
   $("#ov-line").innerHTML = `<span class="sk" style="display:inline-block;width:55%;height:20px"></span>`;
-  $("#dim-summary").innerHTML = Array(3).fill(`<div class="sk" style="height:22px;margin:14px 0"></div>`).join("");
+  $("#dim-summary").innerHTML = Array(3).fill(`<div class="dcard"><div class="sk" style="width:40%;height:18px"></div><div class="sk" style="width:30%;height:36px;margin-top:18px"></div><div class="sk" style="height:60px;margin-top:18px"></div></div>`).join("");
   $("#top-title").textContent = "Loading…";
 }
 
@@ -255,18 +255,28 @@ function renderOverview() {
   $("#ov-banner").className = `banner ${cls}`;
   $("#ov-banner").innerHTML = `<span class="b-icon" aria-hidden="true">${cls === "ok" ? "✓" : "!"}</span><p>${text}</p>`;
 
-  $("#dim-summary").innerHTML = `<table class="data dimsum"><thead><tr><th>Dimension</th><th>Most affected group</th><th class="num">Top-rating ratio</th><th>Checks flagged</th><th>Status</th><th></th></tr></thead>
-    <tbody>${rows.map((x) => {
-      const st = x.nf ? ["bad", "Flag"] : x.r.status === "warn" ? ["warn", "Monitor"] : ["okb", "OK"];
-      const dots = x.c.map((c) => `<span class="cdot ${checkState(c)[0]}" title="${esc(c.plain)}: ${checkState(c)[1]}"></span>`).join("");
-      return `<tr class="clickable" data-i="${x.i}" tabindex="0"><td><b>${esc(label(x.r.dim))}</b></td><td>${esc(gname(x.r.worst_group, x.r.dim))}</td>
-        <td class="num ${x.r.flags.impact_ratio ? "t-bad" : ""}">${r2(x.r.worst_di)}</td>
-        <td><span class="cdots">${dots}</span> ${x.nf} of ${x.live.length}</td>
-        <td><span class="st"><span class="dot ${st[0]}"></span>${st[1]}</span></td><td class="go">Details ›</td></tr>`;
-    }).join("")}</tbody></table>`;
-  $$("#dim-summary tr[data-i]").forEach((tr) => {
-    const open = () => { state.activeDim = +tr.dataset.i; renderDimViews(); go("groups"); };
-    tr.onclick = open; tr.onkeydown = (e) => { if (e.key === "Enter") open(); };
+  const SHORT_CHECK = { parity: "Gap", impact: "Ratio", tpr: "Missed", fpr: "Favoured" };
+  $("#dim-summary").innerHTML = rows.map((x) => {
+    const st = x.nf ? ["bad", "Flag"] : x.r.status === "warn" ? ["warn", "Monitor"] : ["okb", "OK"];
+    const g = visible(x.r), ref = g.find((y) => y.group === x.r.reference) || g[0];
+    const line = ref.selection_rate * d.settings.thr, max = Math.max(line, ...g.map((y) => y.selection_rate)) * 1.12 || 1;
+    const bars = g.map((y) => `<div class="mb-row"><span class="mb-name">${esc(gname(y, x.r.dim))}</span>
+        <span class="mb-track"><span class="mb-bar" style="width:${(y.selection_rate / max * 100).toFixed(1)}%;background:${STATUS_FILL[y.status] || STATUS_FILL.ok}"></span></span>
+        <span class="mb-val">${pct(y.selection_rate)}</span></div>`).join("");
+    const chips = x.c.map((c) => { const [k, l] = checkState(c); return `<span class="chip ${k}" title="${esc(c.plain)}: ${l} (${c.value})"><span class="cdot ${k}"></span>${SHORT_CHECK[c.key]}</span>`; }).join("");
+    return `<article class="dcard ${st[0]}" data-i="${x.i}" tabindex="0" role="button" aria-label="${esc(label(x.r.dim))}: ${st[1]}. Open details">
+      <header><h3>${esc(label(x.r.dim))}</h3><span class="pill ${st[0]}"><span class="dot ${st[0]}"></span>${st[1]} · ${x.nf} of ${x.live.length}</span></header>
+      <div class="dc-key"><span class="dc-num ${x.r.flags.impact_ratio ? "t-bad" : x.r.status === "warn" ? "t-warn" : ""}">${r2(x.r.worst_di)}</span>
+        <span class="dc-cap">Lowest top-rating ratio<br><b>${esc(gname(x.r.worst_group, x.r.dim))}</b></span></div>
+      <div class="mb"><div class="mb-cap">AI top-rating rate · dashed line: fairness line</div>${bars}
+        <span class="mb-line" style="left:calc(var(--mb-name) + (100% - var(--mb-name) - var(--mb-val)) * ${(line / max).toFixed(4)})" title="Fairness line: ${pct(line)}"></span></div>
+      <div class="dc-checks">${chips}</div>
+      <footer>View details <span aria-hidden="true">›</span></footer>
+    </article>`;
+  }).join("");
+  $$("#dim-summary [data-i]").forEach((el) => {
+    const open = () => { state.activeDim = +el.dataset.i; renderDimViews(); go("groups"); };
+    el.onclick = open; el.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
   });
 
   const t = d.options.thresholds, pp = (x) => (x * 100).toFixed(0);
@@ -296,9 +306,11 @@ function renderDetail() {
   }
   $("#gd-banner").className = `banner ${cls}`;
   $("#gd-banner").innerHTML = `<span class="b-icon" aria-hidden="true">${cls === "ok" ? "✓" : "!"}</span><p>${text}</p>`;
-  $("#flag-table").innerHTML = `<table class="data flags"><thead><tr><th>Check</th><th class="num">Result</th><th class="num">Threshold</th><th>Status</th><th>Groups involved</th></tr></thead>
-    <tbody>${checks.map((c) => { const [k, l] = checkState(c); return `<tr class="${k}"><td><b>${c.plain}</b> ${info(c.help)}<div class="muted small">${c.tech}</div></td>
-      <td class="num">${c.value}</td><td class="num muted">${c.thr}</td><td><span class="st"><span class="dot ${k}"></span>${l}</span></td><td>${esc(c.groups)}</td></tr>`; }).join("")}</tbody></table>`;
+  const tile = (c) => { const [k, l] = checkState(c);
+    return `<div class="qcheck ${k}"><div class="qc-label">${c.plain} ${info(c.help)}</div><div class="qc-val">${c.value}</div>
+      <div class="qc-meta"><span class="dot ${k}"></span><b>${l}</b><span class="muted"> · limit ${c.thr}</span></div><div class="qc-tech">${c.tech}</div></div>`; };
+  $("#q-rates").innerHTML = checks.filter((c) => c.sec === "sec-rates").map(tile).join("");
+  $("#q-odds").innerHTML = checks.filter((c) => c.sec === "sec-odds").map(tile).join("");
   const small = r.groups.filter((g) => g.status === "small");
   $("#ov-small").innerHTML = small.length ? `<div class="note-box warn-note">${small.map((g) => g.suppressed
       ? `${esc(gname(g))} has fewer than ${d.options.min_show} people: figures hidden to protect individuals.`
@@ -387,13 +399,14 @@ function renderGroups() {
   const ref = r.groups.find((x) => x.group === r.reference), flagged = r.groups.filter((g) => g.status === "bad");
   const chance = flagged.filter((g) => !g.significant);
   $("#readout").textContent = flagged.length
-    ? `${joinAnd(flagged.map((g) => who(r.dim, g.group)))} fall left of the dashed line: the AI recommends them for a top rating less than ${Math.round(d.settings.thr * 100)}% as often as ${who(r.dim, ref.group, false)}.${chance.length ? ` For ${joinAnd(chance.map((g) => gname(g)))} the gap could be chance.` : ""} The outlined bar is the reference rating's rate for the same group.`
-    : `Every group is right of the dashed line: no group fails the four-fifths test for ${label(r.dim).toLowerCase()}. The outlined bar is the reference rating's rate.`;
+    ? `Share of each group the AI recommends for a top rating. ${joinAnd(flagged.map((g) => who(r.dim, g.group)))} fall left of the dashed fairness line.${chance.length ? ` For ${joinAnd(chance.map((g) => gname(g)))} the gap could be chance.` : ""}`
+    : `Share of each group the AI recommends for a top rating. Every group is right of the dashed fairness line.`;
   $("#dim-chart").innerHTML = `<div class="chart">${chartRates(r, chartW("#dim-chart"))}</div>${hiddenNote(r)}`;
   const src = ((d.ref_sources || {})[d.settings.ref_source] || "the reference rating").toLowerCase();
   $("#odds-explain").innerHTML = d.has_truth
-    ? `<b>Strong performers</b> are the people the reference rating (${esc(src)}) rates top. The green bar shows how many of them the AI also recommends (true positive rate); the purple bar, how many of everyone else it recommends anyway (false positive rate). Similar bars across groups mean fair treatment (equalized odds). Point at a bar for the counts. ${esc(refCaveat())}`
+    ? `Green: of the strong performers (rated top by ${esc(src)}), how many the AI also recommends. Purple: of everyone else, how many it recommends anyway. Bars should be similar across groups.`
     : "Needs a reference rating column.";
+  $("#odds-caveat").textContent = d.has_truth ? `Point at a bar for the counts. ${refCaveat()}` : "";
   $("#p-odds").innerHTML = d.has_truth ? `<div class="chart">${chartOdds(r, chartW("#p-odds"))}</div>` : "";
   $("#dim-table").innerHTML = `<div class="table-wrap">${tableDim(r)}</div>`;
 }
