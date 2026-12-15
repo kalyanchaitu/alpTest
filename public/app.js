@@ -239,21 +239,30 @@ function renderOverview() {
     return { r, i, c, live, nf, worst: r.groups.find((g) => g.group === r.worst_group) };
   });
   const biased = rows.filter((x) => x.r.flags.impact_ratio), other = rows.filter((x) => !x.r.flags.impact_ratio && x.nf);
-  const watch = rows.filter((x) => !x.nf && x.r.status === "warn");
-  let cls = "ok", text;
-  if (biased.length) {
-    cls = "bad";
-    text = `<b>Possible bias in ${biased.length} of ${rows.length} dimensions.</b> Most affected: ${joinAnd(biased.map((x) => `${esc(who(x.r.dim, x.r.worst_group, false))} (top-rating ratio ${r2(x.r.worst_di)})`))}.`;
-    if (other.length) text += ` ${joinAnd(other.map((x) => label(x.r.dim)))} also ${other.length > 1 ? "have" : "has"} ${other.length > 1 ? "checks" : "a check"} above threshold.`;
-  } else if (other.length) {
-    cls = "warn";
-    text = `<b>No group falls below the four-fifths line</b>, but ${joinAnd(other.map((x) => label(x.r.dim).toLowerCase()))} ${other.length > 1 ? "have" : "has"} checks above threshold.`;
-  } else {
-    text = `<b>No check is flagged.</b> Every group gets top ratings at a similar rate${d.has_truth ? ", and strong performers are recognised alike" : ""}.`;
-  }
-  if (watch.length) text += ` To monitor: ${joinAnd(watch.map((x) => esc(gname(x.r.worst_group, x.r.dim))))}.`;
-  $("#ov-banner").className = `banner ${cls}`;
-  $("#ov-banner").innerHTML = `<span class="b-icon" aria-hidden="true">${cls === "ok" ? "✓" : "!"}</span><p>${text}</p>`;
+  const watch = rows.filter((x) => !x.nf && x.r.status === "warn"), nDims = rows.filter((x) => x.nf).length;
+  const cls = biased.length ? "bad" : other.length ? "warn" : "ok";
+  const pillText = { bad: "Possible bias found", warn: "Checks to review", ok: "No bias signals" }[cls];
+  const head = cls === "ok" ? `No check flagged in ${rows.length} dimension${rows.length > 1 ? "s" : ""}` : `${nDims} of ${rows.length} dimensions flagged`;
+  const lead = {
+    bad: `The AI recommends top ratings for some groups less than ${Math.round(d.settings.thr * 100)}% as often as for the most-favoured group, the four-fifths line.`,
+    warn: "No group falls below the four-fifths line, but some checks are above their thresholds.",
+    ok: `Every group gets top ratings at a similar rate${d.has_truth ? ", and strong performers are recognised alike" : ""}.`,
+  }[cls];
+  const focus = (biased.length ? biased : other).slice(0, 3);
+  const groupCard = (x) => `<button type="button" class="vg ${x.r.flags.impact_ratio ? "bad" : "warn"}" data-i="${x.i}">
+      <span class="vg-num">${r2(x.r.worst_di)}</span><span class="vg-name">${esc(gname(x.r.worst_group, x.r.dim))}</span>
+      <span class="vg-sub">${esc(label(x.r.dim))} · top-rating ratio</span></button>`;
+  const also = [
+    ...other.filter((x) => biased.length).map((x) => `${esc(label(x.r.dim))}: ${joinAnd(x.c.filter((c) => c.flag).map((c) => c.plain.toLowerCase()))}`),
+    ...watch.map((x) => `${esc(gname(x.r.worst_group, x.r.dim))} to monitor (${r2(x.r.worst_di)})`),
+  ];
+  $("#ov-banner").className = `verdict-hero ${cls}`;
+  $("#ov-banner").innerHTML = `<div class="vh-main">
+      <span class="vh-pill"><span class="b-icon" aria-hidden="true">${cls === "ok" ? "✓" : "!"}</span>${pillText}</span>
+      <h2>${head}</h2><p>${lead}</p></div>
+    ${focus.length ? `<div class="vh-side"><div class="vh-label">${biased.length ? "Most affected" : "Flagged"}</div><div class="vh-groups">${focus.map(groupCard).join("")}</div>
+      ${also.length ? `<p class="vh-also"><b>Also check</b> ${also.join(" · ")}</p>` : ""}</div>` : ""}`;
+  $$("#ov-banner .vg").forEach((b) => (b.onclick = () => { state.activeDim = +b.dataset.i; renderDimViews(); go("groups"); }));
 
   const SHORT_CHECK = { parity: "Gap", impact: "Ratio", tpr: "Missed", fpr: "Favoured" };
   $("#dim-summary").innerHTML = rows.map((x) => {
