@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import webapi  # noqa: E402
 
 MAX_BODY = 4_500_000
-SLOW_ROUTES = {"report", "chat"}   # AI calls: keep the connection alive while the model works
+SLOW_ROUTES = {"report", "chat", "wait"}   # AI calls: keep the connection alive while the model works
 KEEPALIVE_S = 5
 
 

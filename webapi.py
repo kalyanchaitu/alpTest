@@ -511,6 +511,10 @@ def handle(method: str, route: str, headers: dict, body: bytes) -> tuple[int, st
             return _json(200, {"documents": kb.documents(), "passages": [p.as_dict() for p in kb.library()]})
         if method == "GET" and route == "sample":
             return 200, "text/csv; charset=utf-8", SAMPLE_PATH.read_bytes()
+        if method == "POST" and route == "wait":   # diagnostic: hold the connection, no AI involved
+            secs = min(100.0, max(0.0, float((json.loads(body or b"{}") or {}).get("seconds", 5))))
+            time.sleep(secs)
+            return _json(200, {"waited": secs, "payload": "x" * 8000})
         if method == "POST" and route in ("audit", "report", "chat"):
             try:
                 data = json.loads(body.decode() or "{}")
