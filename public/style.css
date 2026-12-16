@@ -1061,3 +1061,4 @@ details.adv select { width: 100%; }
 .chart svg g.row { outline: none; }
 .chart svg g.row:focus-visible .hit { stroke: var(--accent, #1f7a7a) !important; stroke-width: 2; rx: 6px; }
 .chart svg:has(g.row:focus-visible) g.row:not(:focus-visible) { opacity: .32; }
+#dim-table th { white-space: normal; vertical-align: bottom; max-width: 120px; line-height: 1.3; }

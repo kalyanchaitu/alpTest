@@ -216,10 +216,10 @@ function shortName(dim, g) {
 
 /* The four fairness checks. Plain name first; the IBM AIF360 / Fairlearn name underneath. */
 const CHECKS = [
-  { key: "parity", plain: "Top-rating gap", tech: "Statistical parity difference", q: "Do all groups get top ratings at a similar rate?", help: "parity", sec: "sec-rates" },
-  { key: "impact", plain: "Top-rating ratio", tech: "Disparate impact ratio (four-fifths rule)", q: "Does any group get top ratings less than 80% as often as the most-favoured group?", help: "impact", sec: "sec-rates" },
-  { key: "tpr", plain: "Strong performers missed", tech: "Equal opportunity difference", q: "Among people the reference rates highly, does the AI recommend fewer in some groups?", help: "tpr", sec: "sec-odds" },
-  { key: "fpr", plain: "Others favoured", tech: "False positive rate difference", q: "Among everyone else, does the AI still recommend more in some groups?", help: "fpr", sec: "sec-odds" },
+  { key: "parity", name: "Statistical parity difference", plain: "Top-rating gap", tech: "Statistical parity difference", q: "Do all groups get top ratings at a similar rate?", help: "parity", sec: "sec-rates" },
+  { key: "impact", name: "Disparate impact ratio", note: "four-fifths rule", plain: "Top-rating ratio", tech: "Disparate impact ratio (four-fifths rule)", q: "Does any group get top ratings less than 80% as often as the most-favoured group?", help: "impact", sec: "sec-rates" },
+  { key: "tpr", name: "Equal opportunity difference", plain: "Strong performers missed", tech: "Equal opportunity difference", q: "Among people the reference rates highly, does the AI recommend fewer in some groups?", help: "tpr", sec: "sec-odds" },
+  { key: "fpr", name: "False positive rate difference", plain: "Others favoured", tech: "False positive rate difference", q: "Among everyone else, does the AI still recommend more in some groups?", help: "fpr", sec: "sec-odds" },
 ];
 function checksFor(r) {
   const d = state.data, t = d.options.thresholds, pp = (x) => (x * 100).toFixed(0);
@@ -278,7 +278,7 @@ function trendLine(r) {
   const g = r.groups.find((x) => x.group === r.worst_group), p = g && prev.groups.find((x) => x.group === g.group);
   if (!g || !p || g.impact_ratio == null || p.di == null) return `<p class="dc-trend muted">Not in the ${esc(baseLabel())} audit.</p>`;
   const dv = g.impact_ratio - p.di, better = dv > 0.005, worse = dv < -0.005;
-  return `<p class="dc-trend ${better ? "better" : worse ? "worse" : ""}">Since ${esc(baseLabel())}: ${esc(gname(g, r.dim))} ratio ${r2(p.di)} → <b>${r2(g.impact_ratio)}</b>
+  return `<p class="dc-trend ${better ? "better" : worse ? "worse" : ""}">Since ${esc(baseLabel())}: ${esc(gname(g, r.dim))} disparate impact ratio ${r2(p.di)} → <b>${r2(g.impact_ratio)}</b>
     <span>${better ? "improved" : worse ? "worse" : "no real change"}</span></p>`;
 }
 function renderCompare() {
@@ -312,7 +312,7 @@ function dimSentence(r) {
   if (!worst || !ref) return "Not enough people in each group to compare.";
   const checks = checksFor(r), flagged = checks.filter((c) => c.flag);
   if (r.flags.impact_ratio) return `<b>${esc(who(r.dim, worst.group))}</b> get top ratings <b>${r2(worst.impact_ratio)}×</b> as often as ${esc(who(r.dim, ref.group, false))}.`;
-  if (flagged.length) return `Top ratings are shared fairly, but ${esc(joinAnd(flagged.map((c) => c.plain.toLowerCase())))} ${flagged.length > 1 ? "need" : "needs"} a look.`;
+  if (flagged.length) return `Top ratings are shared fairly, but the ${esc(joinAnd(flagged.map((c) => c.name.toLowerCase())))} ${flagged.length > 1 ? "are above their limits" : "is above its limit"}.`;
   if (r.status === "warn") return `${esc(who(r.dim, worst.group))} are close to the fairness line (${r2(worst.impact_ratio)}×).`;
   return `All groups get top ratings at a similar rate${d.has_truth ? ", and strong performers are recognised alike" : ""}.`;
 }
@@ -342,9 +342,9 @@ function renderOverview() {
   const focus = (biased.length ? biased : other).slice(0, 3);
   const groupCard = (x) => `<button type="button" class="vg ${x.r.flags.impact_ratio ? "bad" : "warn"}" data-i="${x.i}">
       <span class="vg-num">${r2(x.r.worst_di)}</span><span class="vg-name">${esc(gname(x.r.worst_group, x.r.dim))}</span>
-      <span class="vg-sub">${esc(label(x.r.dim))} · top-rating ratio</span></button>`;
+      <span class="vg-sub">${esc(label(x.r.dim))} · disparate impact ratio</span></button>`;
   const also = [
-    ...other.filter((x) => biased.length).map((x) => `${esc(label(x.r.dim))}: ${joinAnd(x.c.filter((c) => c.flag).map((c) => c.plain.toLowerCase()))}`),
+    ...other.filter((x) => biased.length).map((x) => `${esc(label(x.r.dim))}: ${joinAnd(x.c.filter((c) => c.flag).map((c) => c.name.toLowerCase()))}`),
     ...watch.map((x) => `${esc(gname(x.r.worst_group, x.r.dim))} to monitor (${r2(x.r.worst_di)})`),
   ];
   $("#ov-banner").className = `verdict-hero ${cls}`;
@@ -379,7 +379,7 @@ function renderOverview() {
 
   const t = d.options.thresholds, pp = (x) => (x * 100).toFixed(0);
   const thr = { parity: `Flag above ${pp(t.parity)} pts`, impact: `Flag below ${t.impact_ratio.toFixed(2)}`, tpr: `Flag above ${pp(t.equalised_odds)} pts`, fpr: `Flag above ${pp(t.equalised_odds)} pts` };
-  $("#how-grid").innerHTML = CHECKS.map((c) => `<div class="how-item"><span class="cdot okb"></span><div><b>${c.plain}</b><p>${c.q}</p><span class="muted small">${c.tech} · ${thr[c.key]}</span></div></div>`).join("");
+  $("#how-grid").innerHTML = CHECKS.map((c) => `<div class="how-item"><span class="cdot okb"></span><div><b>${c.name}</b><p>${c.q}</p><span class="muted small">${c.note ? `${c.note[0].toUpperCase() + c.note.slice(1)} · ` : ""}${thr[c.key]}</span></div></div>`).join("");
 }
 
 /* Group details: one dimension, its four checks, then the charts behind them. */
@@ -397,14 +397,14 @@ function renderDetail() {
     if (!worst.significant && worst.p_value != null) text += ` The gap could be chance (${pv(worst)}).`;
   } else if (nf) {
     cls = "warn";
-    text = `No group falls below the ${t.impact_ratio.toFixed(2)} line, but ${joinAnd(live.filter((c) => c.flag).map((c) => c.plain.toLowerCase()))} ${nf > 1 ? "are" : "is"} above threshold.`;
+    text = `No group falls below the ${t.impact_ratio.toFixed(2)} line, but the ${joinAnd(live.filter((c) => c.flag).map((c) => c.name.toLowerCase()))} ${nf > 1 ? "are above their limits" : "is above its limit"}.`;
   } else {
     text = `No check is flagged for ${label(r.dim).toLowerCase()}.`;
   }
   $("#gd-banner").className = `banner ${cls}`;
   $("#gd-banner").innerHTML = `<span class="b-icon" aria-hidden="true">${cls === "ok" ? "✓" : "!"}</span><p>${text}</p>`;
   $("#check-strip").innerHTML = `<span class="cs-label">The four checks</span>` + checks.map((c) => { const [k, l] = checkState(c);
-    return `<span class="cs-item ${k}" tabindex="0" data-tip="${esc(`<b>${c.plain}</b> (${c.tech})<br>${c.q}<br>Value ${c.value} · limit ${c.thr}`)}"><span class="dot ${k}"></span>${c.plain}<b>${c.value}</b><span class="cs-st">${l}</span></span>`; }).join("");
+    return `<span class="cs-item ${k}" tabindex="0" data-tip="${esc(`<b>${c.name}</b>${c.note ? ` (${c.note})` : ""}<br>${c.q}<br>Value ${c.value} · limit ${c.thr}`)}"><span class="dot ${k}"></span>${c.name}<b>${c.value}</b><span class="cs-st">${l}</span></span>`; }).join("");
   const small = r.groups.filter((g) => g.status === "small");
   $("#ov-small").innerHTML = small.length ? `<div class="note-box warn-note">${small.map((g) => g.suppressed
       ? `${esc(gname(g))} has fewer than ${d.options.min_show} people: figures hidden to protect individuals.`
@@ -789,10 +789,10 @@ function tableDim(r) {
   cols.push(["Top rating (AI)", (x) => pct(x.selection_rate, 1), "num"]);
   if (d.has_truth) cols.push(["Top rating (reference)", (x) => pct(x.mgmt_rate, 1), "num"]);
   if (d.has_truth) {
-    cols.push(["Strong performers picked", (x) => pct(x.tpr, 1), "num"]);
-    cols.push(["Others picked", (x) => pct(x.fpr, 1), "num"]);
+    cols.push(["True positive rate", (x) => pct(x.tpr, 1), "num"]);
+    cols.push(["False positive rate", (x) => pct(x.fpr, 1), "num"]);
   }
-  cols.push(["Ratio", (x) => `<span class="${x.status === "bad" ? "t-bad" : ""}">${r2(x.impact_ratio)}</span>`, "num"]);
+  cols.push(["Disparate impact ratio", (x) => `<span class="${x.status === "bad" ? "t-bad" : ""}">${r2(x.impact_ratio)}</span>`, "num"]);
   cols.push(["Likely real?", (x) => x.suppressed ? "Hidden" : (x.status === "bad" || x.status === "warn") ? esc(evidenceText(x)) : "", ""]);
   const SHORT = { bad: "Flag", warn: "Monitor", ok: "OK", small: `Below ${d.options.min_n}` };
   cols.push(["Status", (x) => `<span class="st"><span class="dot ${x.status === "ok" ? "okb" : x.status}"></span>${x.suppressed ? "Hidden" : SHORT[x.status] || STATUS[x.status]}</span>`, ""]);
@@ -1240,7 +1240,7 @@ function keyFigures() {
   const d = state.data;
   return d.dims.map((r) => ({
     dimension: label(r.dim),
-    header: ["Group", "People", "Top rating (AI)", ...(d.has_truth ? ["Top rating (reference)"] : []), "Ratio", "Status"],
+    header: ["Group", "People", "Top rating (AI)", ...(d.has_truth ? ["Top rating (reference)"] : []), "Disparate impact ratio", "Status"],
     rows: r.groups.filter((g) => !g.suppressed).map((g) => [gname(g, r.dim), String(g.n), pct(g.selection_rate, 1),
       ...(d.has_truth ? [pct(g.mgmt_rate, 1)] : []), r2(g.impact_ratio), STATUS_SHORT(d)[g.status] || g.status]),
   }));

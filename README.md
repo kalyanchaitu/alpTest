@@ -68,20 +68,20 @@ The sidebar reads like a table of contents: **Summary**, one page per dimension 
 Charts follow one colour rule: red means a group is below the fairness line (or a gap is above its limit), and a neutral slate bar means fine. The AI recommendation is always the dark bar and the reference rating the light bar.
 
 - **Summary: is there a problem?** A verdict card across all dimensions with the most affected groups, then one card per dimension: status, one plain sentence (e.g. "Women get top ratings 0.75× as often as men"), and a mini bar chart of each group's AI top-rating rate against the fairness line. Select a card to open that dimension. A short guide explains the four checks.
-- **Dimension page (e.g. Gender):** a one-line finding, the four checks as a compact strip (point at one for its library name and limit), then three charts, each answering one question: (1) *Does the AI give some groups fewer top ratings?* (AI vs reference top-rating rate with the fairness line); (2) *Does it miss strong performers in some groups?* (share of strong performers the AI recommends, per group); (3) *In which functions is the gap biggest?* (gap between the highest- and lowest-rated group in each function, sorted). "More detail" folds away the full figures table, rating bands and average scores.
+- **Dimension page (e.g. Gender):** a one-line finding, the four checks as a compact strip by metric name (point at one for its question and limit), then three charts, each answering one question: (1) *Does the AI give some groups fewer top ratings?* (AI vs reference top-rating rate with the fairness line); (2) *Does it miss strong performers in some groups?* (share of strong performers the AI recommends, per group); (3) *In which functions is the gap biggest?* (gap between the highest- and lowest-rated group in each function, sorted). "More detail" folds away the full figures table, rating bands and average scores.
 - **Report:** the AI-drafted remediation report with reviewer sign-off, downloads as **PDF** (a print-ready page with a chart per dimension; choose "Save as PDF"), **Word** (.docx with key-figures tables) or Markdown, the standard report and figures CSV, **saved reports** (every generated report is kept in this browser, up to 25, to reopen, download or delete), what the AI receives and the reference library.
 - **Progress over time:** on the Summary, "Save this audit for comparison" keeps the group figures in this browser (also saved with every AI report). Choose a saved audit under **Compare with** and each card shows how the most affected group's ratio moved ("0.75 → 0.82, improved"), with the earlier rate marked on each bar.
 - **Interactive charts:** charts grow in when a page opens or the figures change; pointing at a row focuses it; clicking a group (or pressing Enter on it) highlights it in every chart on the page; the slider above chart 1 moves the fairness line live and re-runs the audit when released. A chip in the filter bar shows any threshold that differs from its default, with a one-click reset.
 - **Data check: can we trust the input?** Rows loaded, audited and left out, personal columns removed, data-quality findings, group sizes, missing values per column, the audit settings, a 50-row preview and a download of the data as audited.
 
-The four checks, in plain words:
+The four checks, labelled with their standard metric names (IBM AIF360 / Microsoft Fairlearn) and explained by a plain question:
 
-| Check | Question | Metric name | Flag when |
-|---|---|---|---|
-| Top-rating gap | Do all groups get top ratings at a similar rate? | Statistical parity difference | Above 10 points |
-| Top-rating ratio | Does any group get top ratings less than 80% as often as the most-favoured group? | Disparate impact ratio (four-fifths rule) | Below 0.80 |
-| Strong performers missed | Among people the reference rates highly, does the AI recommend fewer in some groups? | Equal opportunity difference | Above 10 points |
-| Others favoured | Among everyone else, does the AI still recommend more in some groups? | False positive rate difference | Above 10 points |
+| Metric | Question it answers | Flag when |
+|---|---|---|
+| Statistical parity difference | Do all groups get top ratings at a similar rate? | Above 10 points |
+| Disparate impact ratio (four-fifths rule) | Does any group get top ratings less than 80% as often as the most-favoured group? | Below 0.80 |
+| Equal opportunity difference | Among people the reference rates highly, does the AI recommend fewer in some groups? | Above 10 points |
+| False positive rate difference | Among everyone else, does the AI still recommend more in some groups? | Above 10 points |
 
 - **Remediation report:** an AI-drafted narrative (executive summary, findings, likely causes, actions table with owners and timing, monitoring), a rule-based report that always works, and downloads (PDF, Word, Markdown, CSV figures).
 - **Ask the model:** a chat about the results, with suggested questions.
