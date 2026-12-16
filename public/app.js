@@ -243,6 +243,69 @@ function checksFor(r) {
 }
 const checkState = (c) => (c.na ? ["small", "Not computed"] : c.flag ? ["bad", "Flag"] : c.warn ? ["warn", "Monitor"] : ["okb", "OK"]);
 
+/* ---- Progress over time: snapshots of the group figures, kept in this browser, and a comparison on the Summary. */
+const SNAP_KEY = "fa.snapshots.v1", MAX_SNAPS = 30;
+function loadSnaps() { try { const a = JSON.parse(localStorage.getItem(SNAP_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch { return []; } }
+function storeSnaps(list) { try { localStorage.setItem(SNAP_KEY, JSON.stringify(list)); return true; } catch { return false; } }
+function makeSnap(note) {
+  const d = state.data;
+  return { id: `s${Date.now().toString(36)}`, at: new Date().toISOString(), dataset: state.name || "Sample dataset", setup: setupLine(),
+    sig: sig(), note: note || "", employees: d.employees, thr: d.settings.thr,
+    dims: d.dims.map((r) => ({ dim: r.dim, worst_group: r.worst_group, worst_di: r.worst_di, flagged: !!r.flags.impact_ratio,
+      groups: r.groups.filter((g) => !g.suppressed).map((g) => ({ group: g.group, sel: g.selection_rate, ref: g.mgmt_rate, di: g.impact_ratio, tpr: g.tpr, status: g.status })) })) };
+}
+function saveSnap(note) {
+  if (!state.data) return null;
+  let list = loadSnaps();
+  const same = list.find((x) => x.sig === sig());
+  if (same) { if (note && !same.note) { same.note = note; storeSnaps(list); } return same; }   // these figures are already saved
+  const snap = makeSnap(note);
+  list.unshift(snap); list = list.slice(0, MAX_SNAPS);
+  while (list.length && !storeSnaps(list)) list.pop();
+  return list.some((x) => x.id === snap.id) ? snap : null;
+}
+function baseSnap() { return state.compareId ? loadSnaps().find((x) => x.id === state.compareId) || null : null; }
+function baseDim(dim) { const b = baseSnap(); return b ? b.dims.find((x) => x.dim === dim) || null : null; }
+function baseLabel() { const b = baseSnap(); return b ? new Date(b.at).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : ""; }
+function deltaChip(dv, unit = "pts") {
+  const v = Math.round(dv * 100);
+  if (!v) return `<span class="delta same" title="No change">±0</span>`;
+  return `<span class="delta ${v > 0 ? "up" : "down"}" title="${v > 0 ? "Up" : "Down"} ${Math.abs(v)} ${unit} since ${esc(baseLabel())}">${v > 0 ? "▲" : "▼"}${Math.abs(v)}</span>`;
+}
+/* For a dimension: how the most affected group's ratio moved since the chosen saved audit. */
+function trendLine(r) {
+  const prev = baseDim(r.dim); if (!prev) return "";
+  const g = r.groups.find((x) => x.group === r.worst_group), p = g && prev.groups.find((x) => x.group === g.group);
+  if (!g || !p || g.impact_ratio == null || p.di == null) return `<p class="dc-trend muted">Not in the ${esc(baseLabel())} audit.</p>`;
+  const dv = g.impact_ratio - p.di, better = dv > 0.005, worse = dv < -0.005;
+  return `<p class="dc-trend ${better ? "better" : worse ? "worse" : ""}">Since ${esc(baseLabel())}: ${esc(gname(g, r.dim))} ratio ${r2(p.di)} → <b>${r2(g.impact_ratio)}</b>
+    <span>${better ? "improved" : worse ? "worse" : "no real change"}</span></p>`;
+}
+function renderCompare() {
+  const el = $("#ov-compare"); if (!el) return;
+  const snaps = loadSnaps().filter((x) => x.sig !== sig());
+  if (state.compareId && !snaps.some((x) => x.id === state.compareId)) state.compareId = null;
+  const savedHere = loadSnaps().some((x) => x.sig === sig());
+  const fmt = (x) => `${new Date(x.at).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })} · ${x.dataset}${x.note ? ` · ${x.note}` : ""}`;
+  el.innerHTML = `<span class="oc-label">Progress</span>
+    ${snaps.length ? `<label class="ctl">Compare with <select id="compare-sel"><option value="">No comparison</option>${snaps.map((x) => `<option value="${x.id}" ${x.id === state.compareId ? "selected" : ""}>${esc(fmt(x))}</option>`).join("")}</select></label>`
+      : `<span class="muted small">Save this audit, then compare the next one with it to see whether the gaps closed.</span>`}
+    <button type="button" class="btn sm ${savedHere ? "ghost" : ""}" id="snap-save" ${savedHere ? "disabled" : ""}>${savedHere ? "Saved for comparison" : "Save this audit for comparison"}</button>
+    ${snaps.length || savedHere ? `<button type="button" class="link-btn small" id="snap-manage">Manage</button>` : ""}`;
+  const sel = $("#compare-sel");
+  if (sel) sel.onchange = () => { state.compareId = sel.value || null; renderOverview(); };
+  $("#snap-save").onclick = () => { const s = saveSnap(); toast(s ? "Audit saved in this browser for later comparison" : "Could not save in this browser"); renderCompare(); };
+  const mg = $("#snap-manage");
+  if (mg) mg.onclick = () => {
+    const list = loadSnaps();
+    el.insertAdjacentHTML("beforeend", `<div class="snap-list" id="snap-list">${list.map((x) => `<div class="snap-row"><span>${esc(fmt(x))}${x.sig === sig() ? " <b>(this audit)</b>" : ""}</span>
+      <button type="button" class="btn sm ghost danger" data-del="${x.id}">Delete</button></div>`).join("")}<p class="muted small">Saved in this browser only, up to ${MAX_SNAPS}.</p></div>`);
+    mg.remove();
+    $("#snap-list").onclick = (e) => { const b = e.target.closest("[data-del]"); if (!b) return;
+      storeSnaps(loadSnaps().filter((x) => x.id !== b.dataset.del)); if (state.compareId === b.dataset.del) state.compareId = null; renderOverview(); };
+  };
+}
+
 /* One plain sentence per dimension, for the Summary cards. */
 function dimSentence(r) {
   const d = state.data, worst = r.groups.find((g) => g.group === r.worst_group), ref = r.groups.find((g) => g.group === r.reference);
@@ -257,6 +320,7 @@ function dimSentence(r) {
 /* Summary: every dimension at a glance. */
 function renderOverview() {
   const d = state.data;
+  renderCompare();
   $("#ov-line").innerHTML = `Audit of AI recommendations · <b>${d.employees.toLocaleString()}</b> employees · ${d.dims.length} dimension${d.dims.length > 1 ? "s" : ""} compared${d.settings.dept !== "All" ? ` · ${esc(d.settings.dept)} only` : ""}`;
   const rows = d.dims.map((r, i) => {
     const c = checksFor(r), live = c.filter((x) => !x.na), nf = live.filter((x) => x.flag).length;
@@ -266,7 +330,10 @@ function renderOverview() {
   const watch = rows.filter((x) => !x.nf && x.r.status === "warn"), nDims = rows.filter((x) => x.nf).length;
   const cls = biased.length ? "bad" : other.length ? "warn" : "ok";
   const pillText = { bad: "Possible bias found", warn: "Checks to review", ok: "No bias signals" }[cls];
-  const head = cls === "ok" ? `No check flagged in ${rows.length} dimension${rows.length > 1 ? "s" : ""}` : `${nDims} of ${rows.length} dimensions flagged`;
+  const nOther = rows.length - biased.length;
+  const head = cls === "ok" ? `No check flagged in ${rows.length} dimension${rows.length > 1 ? "s" : ""}`
+    : biased.length ? `Possible bias in ${biased.length} of ${rows.length} dimension${rows.length > 1 ? "s" : ""}`
+    : `${other.length} of ${rows.length} dimension${rows.length > 1 ? "s" : ""} to review`;
   const lead = {
     bad: `The AI recommends top ratings for some groups less than ${Math.round(d.settings.thr * 100)}% as often as for the most-favoured group, the four-fifths line.`,
     warn: "No group falls below the four-fifths line, but some checks are above their thresholds.",
@@ -292,13 +359,15 @@ function renderOverview() {
     const st = x.r.flags.impact_ratio ? ["bad", "Possible bias"] : x.nf ? ["warn", "Review"] : x.r.status === "warn" ? ["warn", "Monitor"] : ["okb", "No bias signal"];
     const g = visible(x.r), ref = g.find((y) => y.group === x.r.reference) || g[0];
     const line = ref.selection_rate * d.settings.thr, max = Math.max(line, ...g.map((y) => y.selection_rate)) * 1.12 || 1;
-    const bars = g.map((y) => `<div class="mb-row"><span class="mb-name">${esc(gname(y, x.r.dim))}</span>
-        <span class="mb-track"><span class="mb-bar" style="width:${(y.selection_rate / max * 100).toFixed(1)}%;background:${y.status === "bad" ? "var(--st-bad)" : "var(--bar)"}"></span></span>
-        <span class="mb-val">${pct(y.selection_rate)}</span></div>`).join("");
+    const prev = baseDim(x.r.dim);
+    const bars = g.map((y) => { const p = prev && prev.groups.find((q) => q.group === y.group);
+      return `<div class="mb-row"><span class="mb-name">${esc(gname(y, x.r.dim))}</span>
+        <span class="mb-track"><span class="mb-bar" style="width:${(y.selection_rate / max * 100).toFixed(1)}%;background:${y.status === "bad" ? "var(--st-bad)" : "var(--bar)"}"></span>${p ? `<span class="mb-prev" style="left:${(Math.min(p.sel, max) / max * 100).toFixed(1)}%" title="${esc(baseLabel())}: ${pct(p.sel)}"></span>` : ""}</span>
+        <span class="mb-val">${pct(y.selection_rate)}${p ? deltaChip(y.selection_rate - p.sel) : ""}</span></div>`; }).join("");
     return `<article class="dcard ${st[0]}" data-i="${x.i}" tabindex="0" role="button" aria-label="${esc(label(x.r.dim))}: ${st[1]}. Open">
       <header><h3>${esc(label(x.r.dim))}</h3><span class="pill ${st[0]}"><span class="dot ${st[0]}"></span>${st[1]}</span></header>
-      <p class="dc-say">${dimSentence(x.r)}</p>
-      <div class="mb"><div class="mb-cap">Share given a top rating by the AI · dashed line = fairness line</div>${bars}
+      <p class="dc-say">${dimSentence(x.r)}</p>${trendLine(x.r)}
+      <div class="mb${prev ? " cmp" : ""}"><div class="mb-cap">Share given a top rating by the AI · dashed line = fairness line</div>${bars}
         <span class="mb-line" style="left:calc(var(--mb-name) + (100% - var(--mb-name) - var(--mb-val)) * ${(line / max).toFixed(4)})" title="Fairness line: ${pct(line)}"></span></div>
       <footer>Open ${esc(label(x.r.dim).toLowerCase())} <span aria-hidden="true">›</span></footer>
     </article>`;
@@ -348,6 +417,15 @@ function renderControls() {
   const d = state.data, o = d.options;
   $("#top-select").innerHTML = o.top_options.map((v) => `<option ${v === d.settings.top ? "selected" : ""}>${esc(v)}</option>`).join("");
   $("#dept-ctl").hidden = !o.dept_column;
+  // Say so whenever a threshold is not at its default: it changes every page and the AI report.
+  const df = d.defaults || {}, st = d.settings, ch = [];
+  if (df.thr != null && Math.abs(st.thr - df.thr) > 1e-6) ch.push(`fairness line ${Math.round(st.thr * 100)}%`);
+  if (df.parity_thr != null && Math.abs(st.parity_thr - df.parity_thr) > 1e-6) ch.push(`gap limit ${Math.round(st.parity_thr * 100)} pts`);
+  if (df.eo_thr != null && Math.abs(st.eo_thr - df.eo_thr) > 1e-6) ch.push(`performer-gap limit ${Math.round(st.eo_thr * 100)} pts`);
+  if (df.min_n != null && st.min_n !== df.min_n) ch.push(`minimum group ${st.min_n}`);
+  const tc = $("#thr-changed");
+  tc.hidden = !ch.length;
+  if (ch.length) { tc.innerHTML = `<span class="dot warn"></span>Changed from defaults: ${esc(ch.join(", "))} <b>Reset</b>`; tc.title = "Reset every threshold to its default"; }
   if (o.dept_column) $("#dept-select").innerHTML = ["All", ...o.departments].map((v) => `<option value="${esc(v)}" ${v === d.settings.dept ? "selected" : ""}>${v === "All" ? "All functions" : esc(v)}</option>`).join("");
 }
 
@@ -361,7 +439,7 @@ function renderConfig() {
     ["Rating scale", d.has_scores ? "0–100 appraisal score, five rating bands" : "Five rating bands"],
     ["Top rating means", esc(d.settings.top)],
     ["Groups compared", esc(joinAnd(d.dims.map((r) => label(r.dim))))],
-    ["Departments", d.settings.dept === "All" ? "All" : esc(d.settings.dept)],
+    ["Function", d.settings.dept === "All" ? "All functions" : esc(d.settings.dept)],
     ["Fairness thresholds", `Disparate impact ratio ${d.settings.thr.toFixed(2)} (four-fifths rule) · statistical parity difference ${pp(t.parity)} points · equal opportunity and false positive rate differences ${pp(t.equalised_odds)} points`],
     ["Small groups", `Fewer than ${o.min_n} people: not judged · fewer than ${o.min_show}: hidden`],
   ];
@@ -398,6 +476,7 @@ function renderGroups() {
   $("#p-mix").innerHTML = d.has_bands ? `<div class="chart">${chartMix(r, wMore)}</div>` : "";
   $("#p-scores").innerHTML = d.has_scores ? `<div class="chart">${chartScores(r, wMore)}</div>` : "";
   applyPin();
+  makeRowsFocusable($("#view-groups"));
   bindLiveThr(r);
 }
 
@@ -405,7 +484,7 @@ function renderGroups() {
 function applyPin() {
   const view = $("#view-groups"), pin = state.pin;
   view.classList.toggle("pinned", !!pin);
-  $$("[data-g]", view).forEach((el) => el.classList.toggle("on", !!pin && el.dataset.g === pin));
+  $$("[data-g]", view).forEach((el) => { el.classList.toggle("on", !!pin && el.dataset.g === pin); if (el.matches("g.pick")) el.setAttribute("aria-pressed", el.classList.contains("on") ? "true" : "false"); });
   let chip = $("#pin-chip");
   if (!chip) { chip = document.createElement("button"); chip.id = "pin-chip"; chip.type = "button"; chip.className = "pin-chip"; $("#check-strip").after(chip);
     chip.addEventListener("click", () => { state.pin = null; applyPin(); }); }
@@ -466,13 +545,19 @@ async function renderPreview() {
   const body = rows.slice(1).filter((r) => r.some((v) => String(v).trim())).slice(0, 50);
   $("#dc-prev-sub").textContent = `First ${body.length} of ${(rows.length - 1).toLocaleString()} rows, personal columns removed.`;
   $("#dc-preview").innerHTML = `<div class="table-wrap preview"><table class="data compact"><thead><tr>${head.filter((_, i) => keep[i]).map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>
-    <tbody>${body.map((r) => `<tr>${r.filter((_, i) => keep[i]).map((v) => `<td>${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    <tbody>${body.map((r) => `<tr>${r.filter((_, i) => keep[i]).map((v) => `<td>${esc(v)}</td>`).join("")}</tr>`).join("")}</tbody></table></div><p class="scroll-hint" hidden></p>`;
+  requestAnimationFrame(() => {   // wide files: say that the table scrolls sideways
+    const w = $("#dc-preview .table-wrap"), hint = $("#dc-preview .scroll-hint");
+    if (w && hint && w.scrollWidth > w.clientWidth + 4) { hint.hidden = false; hint.textContent = `Scroll sideways to see all ${keep.filter(Boolean).length} columns →`; }
+  });
 }
 async function downloadAudited() {
   const text = await previewText();
   if (!text) return;
   const rows = parseCSV(text), keep = rows[0].map((h) => !PERSONAL_RE.test(h.trim()));
-  const q = (v) => (/[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : v);
+  // CSV-injection guard: a text cell starting with = + - @ (and not a plain number) gets an apostrophe first.
+  const safe = (v) => { v = String(v ?? ""); return /^[=+\-@\t\r]/.test(v) && !/^[-+]?\d+(\.\d+)?$/.test(v) ? `'${v}` : v; };
+  const q = (v) => { v = safe(v); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; };
   download("data_as_audited.csv", rows.filter((r) => r.some((v) => String(v).trim())).map((r) => r.filter((_, i) => keep[i]).map(q).join(",")).join("\n"), "text/csv");
   toast("Data downloaded, personal columns removed");
 }
@@ -591,9 +676,9 @@ function chartTpr(r, W) {
     s += `<path d="${barPath(LAB, y0, xe - LAB, bh, 5)}" class="grow" style="fill:${bad ? "var(--st-bad)" : "var(--bar)"}" data-tip="${tip}"/>`;
     const xl = sx(best) + 10;
     s += `<text x="${xl}" y="${y0 + bh / 2}" dominant-baseline="middle" class="fade"><tspan class="ink val">${pct(x.tpr)}</tspan>${narrow
-      ? (short > 0.005 ? `<tspan class="${bad ? "ink small-b" : "axis-t"}" dx="8">−${Math.round(short * 100)} pts</tspan>` : "")
+      ? (short > 0.005 ? `<tspan class="${bad ? "ink small-b" : "axis-t"}" dx="8">−${Math.round(short * 100)} ${Math.round(short * 100) === 1 ? "pt" : "pts"}</tspan>` : "")
       : `${strong != null ? `<tspan class="axis-t" dx="5">of ${strong}</tspan>` : ""}${short > 0.005
-      ? `<tspan class="${bad ? "ink small-b" : "axis-t"}" dx="10">${Math.round(short * 100)} pts below ${esc(gname(bestG))}</tspan>` : `<tspan class="axis-t" dx="10">highest</tspan>`}`}</text></g>`;
+      ? `<tspan class="${bad ? "ink small-b" : "axis-t"}" dx="10">${Math.round(short * 100)} ${Math.round(short * 100) === 1 ? "pt" : "pts"} below ${esc(gname(bestG))}</tspan>` : `<tspan class="axis-t" dx="10">highest</tspan>`}`}</text></g>`;
   });
   s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 6}" y2="${yEnd}"/>`;
   return `<div class="key">${KEY_AI}<span><span class="sw gapk"></span>Shortfall against the highest group</span>${anyBad ? `<span><span class="sw" style="background:var(--st-bad)"></span>More than ${Math.round(thr * 100)} pts short</span>` : ""}</div>
@@ -621,7 +706,11 @@ function funcGaps(r) {
 }
 /* Question 3: per function, a dot for the lowest- and the highest-rated group, joined by a line. */
 function chartFunc(r, fn, W) {
-  const narrow = W < 640, LAB = narrow ? 100 : 124, PADR = narrow ? 76 : 250, rowH = 36, top = 12, rows = fn.rows;
+  const narrow = W < 640, LAB = narrow ? 100 : 124, rowH = 36, top = 12, rows = fn.rows;
+  // Right-hand column: gap plus "Group a% · Group b%". Size it to the longest line (about 6.6 px per character at 11.5 px).
+  const detailLen = Math.max(...rows.map((x) => `${shortName(r.dim, x.lo.c)} ${pct(x.lo.rate)} · ${shortName(r.dim, x.hi.c)} ${pct(x.hi.rate)}`.length));
+  const showDetail = !narrow && 18 + 64 + detailLen * 6.6 < W * 0.42;
+  const PADR = narrow ? 76 : showDetail ? Math.ceil(18 + 74 + detailLen * 6.6) : 96;
   const max = niceTop(Math.max(...rows.map((x) => x.hi.rate)));
   const H = top + rows.length * rowH, pw = W - LAB - PADR, sx = (v) => LAB + (v / max) * pw, yEnd = H - 6;
   let s = gridX(niceTicks(max), sx, top - 8, yEnd, (t) => `${Math.round(t * 100)}%`);
@@ -635,7 +724,7 @@ function chartFunc(r, fn, W) {
     s += `<line x1="${x1}" x2="${Math.max(x2, x1 + 0.5)}" y1="${y}" y2="${y}" class="${bad ? "db-bad" : "db-ok"} grow-late"/>`;
     s += `<circle cx="${x2}" cy="${y}" r="6.5" class="dot-hi pop-late" data-g="${esc(x.hi.c)}" data-tip="${tip}"/>`;
     s += `<circle cx="${x1}" cy="${y}" r="6.5" style="fill:${bad ? "var(--st-bad)" : "var(--bar)"}" class="dot-lo pop" data-g="${esc(x.lo.c)}" data-tip="${tip}"/>`;
-    s += `<text x="${LAB + pw + 18}" y="${y}" dominant-baseline="middle" class="fade"><tspan class="${bad ? "ink small-b" : "ink"}">${(x.gap * 100).toFixed(1)} pts</tspan>${narrow ? "" : `<tspan class="axis-t" dx="10">${esc(lo)} ${pct(x.lo.rate)} · ${esc(hi)} ${pct(x.hi.rate)}</tspan>`}</text></g>`;
+    s += `<text x="${LAB + pw + 18}" y="${y}" dominant-baseline="middle" class="fade"><tspan class="${bad ? "ink small-b" : "ink"}">${(x.gap * 100).toFixed(1)} pts</tspan>${showDetail ? `<tspan class="axis-t" dx="10">${esc(lo)} ${pct(x.lo.rate)} · ${esc(hi)} ${pct(x.hi.rate)}</tspan>` : ""}</text></g>`;
   });
   s += `<text x="${LAB + pw + 18}" y="${top - 2}" class="axis-t">Gap</text>`;
   return `<div class="key"><span><span class="sw dotk"></span>Lowest-rated group</span><span><span class="sw dotk hi"></span>Highest-rated group</span><span><span class="sw" style="background:var(--st-bad)"></span>Gap above ${Math.round(fn.thr * 100)} pts</span></div>
@@ -752,6 +841,7 @@ async function draftReport() {
     state.draft = { ...res, sig: sig(), at: new Date(), id: `r${Date.now().toString(36)}`,
       dataset: state.name || "Sample dataset", setup: setupLine() };
     const kept = saveReport(state.draft);
+    saveSnap("with AI report");
     toast(kept ? "Report ready and saved in this browser" : "Report ready (could not save it in this browser)");
   } catch (e) {
     state.draft = { error: e.message };
@@ -782,13 +872,17 @@ function renderDraft() {
     ${dr.stale ? `<div class="alert warn">${dr.opened ? "This saved report was written from different figures or settings than the ones on screen now. Its numbers describe that earlier audit." : "The audit settings changed after this report was written. Generate it again to match the current figures."}</div>` : ""}
     ${guardPanel(dr.guardrails)}
     <div class="report"><div class="report-bar"><span class="meta">${SPARK}Written by ${esc(modelName(dr.model))}${used}.</span>
-      <div class="row"><button type="button" class="btn sm ghost" id="copy-draft">Copy</button><button type="button" class="btn sm" id="dl-draft">Download</button></div></div>
+      <div class="row"><button type="button" class="btn sm ghost" id="copy-draft">Copy</button>
+        <span class="dl-group" role="group" aria-label="Download the report"><span class="dl-label">Download</span>
+        <button type="button" class="btn sm" id="dl-pdf" title="Print-ready page with charts; choose Save as PDF">PDF</button><button type="button" class="btn sm" id="dl-docx">Word</button><button type="button" class="btn sm ghost" id="dl-draft" title="Markdown text">.md</button></span></div></div>
       <div class="review ${dr.reviewer ? "done" : ""}">${dr.reviewer
         ? `<span class="badge ok"><span class="dot ok"></span>Reviewed</span><span>Reviewed by <b>${esc(dr.reviewer)}</b> on ${dr.reviewedAt.toLocaleDateString()}. Downloads carry this sign-off.</span><button type="button" class="link-btn" id="unreview">Undo</button>`
         : `<span class="badge warn"><span class="dot warn"></span>Draft, not reviewed</span><span>An HR reviewer checks the report before it is shared.</span>
            <form id="review-form" class="row"><input id="reviewer" type="text" placeholder="Reviewer's name" maxlength="60" autocomplete="name" aria-label="Reviewer's name"><button type="submit" class="btn sm">Mark as reviewed</button></form>`}</div>
       <div class="report-body doc">${md(stripSources(dr.text), dr.sources)}</div>${sourcesPanel(dr)}</div>`;
-  $("#dl-draft").onclick = () => { download("bias_audit_report.md", draftExport(dr), "text/markdown"); toast(dr.reviewer ? "Report downloaded" : "Draft downloaded, marked not reviewed"); };
+  $("#dl-draft").onclick = () => { download(`bias_audit_report_${localDay(dr.at)}.md`, draftExport(dr), "text/markdown"); toast(dr.reviewer ? "Report downloaded" : "Draft downloaded, marked not reviewed"); };
+  $("#dl-docx").onclick = () => downloadDocx(dr);
+  $("#dl-pdf").onclick = () => printReport(dr);
   const rf = $("#review-form");
   if (rf) rf.onsubmit = (e) => { e.preventDefault(); const n = $("#reviewer").value.trim(); if (!n) { $("#reviewer").focus(); return; } dr.reviewer = n; dr.reviewedAt = new Date(); saveReport(dr); renderDraft(); toast("Marked as reviewed"); };
   const un = $("#unreview"); if (un) un.onclick = () => { dr.reviewer = null; dr.reviewedAt = null; saveReport(dr); renderDraft(); };
@@ -1140,6 +1234,66 @@ function md(src, sources) {
 }
 
 /* ------------------------------------------------------------------ wiring */
+/* ---- Report exports: Word (built on the server) and PDF (a print-ready page; the browser saves it as PDF). */
+const STATUS_SHORT = (d) => ({ bad: "Flag", warn: "Monitor", ok: "OK", small: `Below ${d.options.min_n}` });
+function keyFigures() {
+  const d = state.data;
+  return d.dims.map((r) => ({
+    dimension: label(r.dim),
+    header: ["Group", "People", "Top rating (AI)", ...(d.has_truth ? ["Top rating (reference)"] : []), "Ratio", "Status"],
+    rows: r.groups.filter((g) => !g.suppressed).map((g) => [gname(g, r.dim), String(g.n), pct(g.selection_rate, 1),
+      ...(d.has_truth ? [pct(g.mgmt_rate, 1)] : []), r2(g.impact_ratio), STATUS_SHORT(d)[g.status] || g.status]),
+  }));
+}
+function exportMeta(dr) {
+  const when = dr.at ? dr.at.toLocaleString(undefined, { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+  return [`${dr.dataset || state.name || "Sample dataset"} · ${state.data ? state.data.employees.toLocaleString() + " employees" : ""}`,
+    dr.setup || setupLine(), `Generated ${when}`];
+}
+function guardLine(g) { return g ? `Guardrail checks: ${g.passed} of ${g.total} passed${g.retried ? "; model asked to rewrite once" : ""}` : ""; }
+async function downloadDocx(dr) {
+  const btn = $("#dl-docx"); btn.disabled = true; btn.textContent = "Preparing…";
+  try {
+    const cited = new Set(dr.cited || []);
+    const res = await fetch("/api/docx", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({
+      title: "AI performance rating fairness audit", meta: exportMeta(dr), reviewer: dr.reviewer || null,
+      reviewed_on: dr.reviewedAt ? localDay(dr.reviewedAt) : null, model: modelName(dr.model), generated_on: dr.at ? localDay(dr.at) : "",
+      text: stripSources(dr.text), figures: dr.stale ? [] : keyFigures(),
+      sources: (dr.sources || []).filter((p) => cited.has(p.id)).map((p) => ({ id: p.id, short: p.short, title: p.title })),
+      guardrails: guardLine(dr.guardrails) }) });
+    if (!res.ok) { let m = "The Word file could not be made."; try { m = (await res.json()).error || m; } catch {} throw new Error(m); }
+    const blob = await res.blob(), a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = `bias_audit_report_${localDay(dr.at || new Date())}.docx`; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toast(dr.reviewer ? "Word report downloaded" : "Word draft downloaded, marked not reviewed");
+  } catch (e) { toast(e.message || "The Word file could not be made"); }
+  finally { btn.disabled = false; btn.textContent = "Word"; }
+}
+function printReport(dr) {
+  const d = state.data, keep = state.activeDim, cited = new Set(dr.cited || []);
+  let charts = "";
+  if (!dr.stale) d.dims.forEach((r, i) => { state.activeDim = i; charts += `<section class="pr-dim"><h3>${esc(label(r.dim))}</h3><div class="chart">${chartRates(r, 680)}</div></section>`; });
+  state.activeDim = keep;
+  const root = document.createElement("div");
+  root.id = "print-root";
+  root.innerHTML = `<header class="pr-head"><div class="pr-brand">Fairness Auditor</div><h1>AI performance rating fairness audit</h1>
+      ${exportMeta(dr).map((l) => `<p class="pr-meta">${esc(l)}</p>`).join("")}
+      <p class="pr-sign ${dr.reviewer ? "" : "draft"}">${dr.reviewer ? `Reviewed by ${esc(dr.reviewer)} on ${esc(localDay(dr.reviewedAt))}.` : "DRAFT, NOT REVIEWED. Do not share until an HR reviewer has checked it."}</p></header>
+    ${charts ? `<h2>Key figures</h2><p class="pr-note">Share of each group the AI recommends for a top rating. The tick marks the reference rating; bars in the red zone fall below the fairness line.</p>${charts}` : `<p class="pr-note">Charts are left out: this saved report was written from different figures than the ones loaded now.</p>`}
+    <div class="pr-break"></div><div class="report-body doc">${md(stripSources(dr.text), dr.sources)}</div>
+    ${(dr.sources || []).filter((p) => cited.has(p.id)).length ? `<h2>Sources cited</h2><ul class="pr-src">${dr.sources.filter((p) => cited.has(p.id)).map((p) => `<li><b>[${esc(p.id)}]</b> ${esc(p.short)}: ${esc(p.title)}</li>`).join("")}</ul>` : ""}
+    <p class="pr-foot">Written by ${esc(modelName(dr.model))}. ${esc(guardLine(dr.guardrails))}. A gap between groups is a reason to investigate, not proof of discrimination. This report is not legal advice.</p>`;
+  const theme = document.documentElement.dataset.theme;
+  document.documentElement.dataset.theme = "light";   // print in light colours whatever the screen theme
+  document.body.appendChild(root);
+  document.body.classList.add("printing");
+  const done = () => { document.body.classList.remove("printing"); root.remove(); window.removeEventListener("afterprint", done);
+    if (theme) document.documentElement.dataset.theme = theme; else delete document.documentElement.dataset.theme; };
+  window.addEventListener("afterprint", done);
+  setTimeout(() => { window.print(); setTimeout(() => { if (document.getElementById("print-root")) done(); }, 1500); }, 60);
+  toast("Choose “Save as PDF” as the printer");
+}
+
 function download(name, text, type) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type }));
@@ -1159,6 +1313,29 @@ function bindTooltip() {
     tip.style.left = x + "px"; tip.style.top = y + "px";
   });
   document.addEventListener("scroll", () => { tip.hidden = true; }, true);
+  // Keyboard: show the same details when an element with a tooltip gets focus.
+  document.addEventListener("focusin", (e) => {
+    const t = e.target.closest && e.target.closest("[data-tip]") || (e.target.matches && e.target.matches("g.row") && e.target.querySelector("[data-tip]"));
+    if (!t) { tip.hidden = true; return; }
+    tip.innerHTML = t.getAttribute("data-tip"); tip.hidden = false;
+    const r = (e.target.getBoundingClientRect ? e.target : t).getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+    let x = Math.min(innerWidth - w - 8, Math.max(8, r.left + 12)), y = r.bottom + 8;
+    if (y + h > innerHeight - 8) y = Math.max(8, r.top - h - 8);
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  });
+  document.addEventListener("focusout", () => { tip.hidden = true; });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") tip.hidden = true; });
+}
+/* Chart rows are reachable by keyboard: Tab to a row to read its details; Enter or Space highlights a group. */
+function makeRowsFocusable(root) {
+  $$(".chart svg g.row", root).forEach((g) => {
+    const t = g.querySelector("[data-tip]");
+    const text = t ? t.getAttribute("data-tip").replace(/<br\s*\/?>/g, ". ").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'") : "";
+    g.setAttribute("tabindex", "0");
+    g.setAttribute("aria-label", text);
+    if (g.classList.contains("pick")) { g.setAttribute("role", "button"); g.setAttribute("aria-pressed", g.classList.contains("on") ? "true" : "false"); }
+    else g.setAttribute("role", "img");
+  });
 }
 document.addEventListener("click", (e) => {
   const c = e.target.closest && e.target.closest(".cite[data-cite]");
@@ -1204,12 +1381,19 @@ function bind() {
     $("#par").value = df.parity_thr * 100; $("#par-out").textContent = `${df.parity_thr * 100} pts`;
     $("#eo").value = df.eo_thr * 100; $("#eo-out").textContent = `${df.eo_thr * 100} pts`;
     $("#minn").value = df.min_n; $("#minn-out").textContent = df.min_n;
-    scheduleRun(); toast("Thresholds reset to charter defaults");
+    state.animate = true; scheduleRun(0); toast("Thresholds reset to defaults");
   });
+  $("#thr-changed").addEventListener("click", () => $("#thr-reset").click());
   $("#dept-select").addEventListener("change", (e) => { state.dept = e.target.value; scheduleRun(); });
   $("#thr-edit").addEventListener("click", () => { openSettings(); setTimeout(() => $("#thr-set").scrollIntoView({ block: "center" }), 50); });
   $("#dc-download").addEventListener("click", downloadAudited);
   bindSaved();
+  $(".skip-link").addEventListener("click", (e) => { e.preventDefault(); $("#main").focus(); });   // keep the page address (the router uses it)
+  $("#view-groups").addEventListener("keydown", (e) => {
+    if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches(".chart g.pick")) {
+      e.preventDefault(); state.pin = state.pin === e.target.dataset.g ? null : e.target.dataset.g; applyPin();
+    }
+  });
   $("#view-groups").addEventListener("click", (e) => {
     const el = e.target.closest(".chart g.pick, .chart circle[data-g]");
     if (!el) return;

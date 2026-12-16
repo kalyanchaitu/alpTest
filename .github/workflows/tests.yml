@@ -1,0 +1,30 @@
+# Runs every test on each push and pull request: the Python unit tests, then the browser tests
+# (the real dashboard in Chromium, with a stand-in AI, so no API key is used and nothing is spent).
+name: Tests
+
+on:
+  push:
+    branches: [main, web-dashboard]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt pytest playwright
+          python -m playwright install --with-deps chromium
+      - name: Unit tests
+        run: python -m pytest -q tests --ignore=tests/e2e
+      - name: Browser tests
+        run: python -m pytest -q tests/e2e

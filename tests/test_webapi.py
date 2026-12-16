@@ -413,3 +413,80 @@ def test_anthropic_request_shape(monkeypatch):
     assert sent["body"]["thinking"] == {"type": "disabled"} and "temperature" not in sent["body"]
     llm_report.call_anthropic(msgs, "ak", "claude-sonnet-5-5", timeout=10)
     assert "thinking" not in sent["body"]
+
+
+# --------------------------------------------------------------------------- usage limits, CSV safety, Word export
+def test_ai_usage_limit_per_visitor(monkeypatch):
+    webapi._usage.clear()
+    monkeypatch.setitem(webapi.AI_LIMITS, "report", 2)
+    a, b = {"x-real-ip": "1.2.3.4"}, {"x-real-ip": "5.6.7.8"}
+    webapi._check_limit("report", a, now=1000)
+    webapi._check_limit("report", a, now=1001)
+    with pytest.raises(webapi.ApiError) as e:
+        webapi._check_limit("report", a, now=1002)
+    assert e.value.status == 429 and "limit of 2" in str(e.value)
+    webapi._check_limit("report", b, now=1003)          # another visitor is not affected
+    webapi._check_limit("report", a, now=1000 + 3601)   # an hour later the allowance is back
+    assert all("1.2.3.4" not in k for k in webapi._usage)   # addresses are stored only as hashes
+    webapi._usage.clear()
+
+
+def test_ai_usage_global_cap(monkeypatch):
+    webapi._usage.clear()
+    monkeypatch.setattr(webapi, "AI_GLOBAL_PER_HOUR", 3)
+    for i in range(3):
+        webapi._check_limit("chat", {"x-real-ip": f"10.0.0.{i}"}, now=50 + i)
+    with pytest.raises(webapi.ApiError) as e:
+        webapi._check_limit("chat", {"x-real-ip": "10.0.0.99"}, now=60)
+    assert e.value.status == 429
+    webapi._usage.clear()
+
+
+def test_report_route_returns_429_when_over_limit(monkeypatch):
+    webapi._usage.clear()
+    monkeypatch.setenv("OPENROUTER_API_KEY", "k")
+    monkeypatch.setitem(webapi.AI_LIMITS, "report", 0)
+    status, d = call("POST", "report", {"payload": payload()})
+    assert status == 429 and "standard report" in d["error"]
+    webapi._usage.clear()
+
+
+@pytest.mark.parametrize("value,expected", [("=HYPERLINK(\"x\")", "'=HYPERLINK(\"x\")"), ("+cmd", "'+cmd"), ("@SUM(A1)", "'@SUM(A1)"),
+                                            ("-3.3", "-3.3"), ("+12", "+12"), ("North", "North"), (0.75, 0.75)])
+def test_csv_formula_guard(value, expected):
+    assert webapi.safe_cell(value) == expected
+
+
+def test_metrics_csv_is_guarded():
+    df = pd.read_csv(webapi.SAMPLE_PATH)
+    df.loc[df["region"] == "East", "region"] = "=EVIL()"
+    out = webapi.run_audit({"csv": df.to_csv(index=False)})
+    assert "'=EVIL()" in out["metrics_csv"] and "\n=EVIL()" not in out["metrics_csv"]
+
+
+def test_docx_export_route():
+    import io
+    import docx
+    body = {"title": "AI performance rating fairness audit", "meta": ["Sample dataset · 1,000 employees"], "reviewer": "Asha",
+            "reviewed_on": "2026-12-17", "model": "Claude Haiku 5.5", "generated_on": "2026-12-17",
+            "text": "## Executive summary\nWomen get top ratings **0.75×** as often as men [FAIR-1].\n\n## Recommended actions\n"
+                    "| Priority | Action | Owner | When | Success criteria |\n|---|---|---|---|---|\n| High | Calibrate [POL-4] | HRBP | Now | Ratio ≥ 0.80 |\n\n- Re-run the audit",
+            "figures": [{"dimension": "Gender", "header": ["Group", "People", "Ratio", "Status"], "rows": [["Men", "506", "1.00", "OK"], ["Women", "494", "0.75", "Flag"]]}],
+            "sources": [{"id": "POL-4", "short": "HR Policy", "title": "Calibration"}], "guardrails": "Guardrail checks: 9 of 9 passed"}
+    status, ctype, out = webapi.handle("POST", "docx", {}, json.dumps(body).encode())
+    assert status == 200 and ctype.endswith("wordprocessingml.document")
+    d = docx.Document(io.BytesIO(out))
+    text = "\n".join(p.text for p in d.paragraphs)
+    assert "Reviewed by Asha on 2026-12-17." in text and "Executive summary" in text and "[POL-4] HR Policy: Calibration" in text
+    assert len(d.tables) == 2 and d.tables[1].rows[1].cells[1].text == "Calibrate [POL-4]"
+
+
+def test_docx_export_refuses_empty_report():
+    status, _, out = webapi.handle("POST", "docx", {}, json.dumps({"text": "  "}).encode())
+    assert status == 400 and b"empty" in out
+
+
+def test_dev_server_sends_security_headers():
+    import dev_server
+    keys = {k for k, _ in dev_server._HEADERS}
+    assert {"Content-Security-Policy", "X-Frame-Options", "X-Content-Type-Options", "Referrer-Policy"} <= keys

@@ -22,6 +22,8 @@ Only the server's key is used. Keys sent by the browser are ignored, so no user 
 from __future__ import annotations
 
 import concurrent.futures
+import hashlib
+import re
 import io
 import json
 import threading
@@ -68,6 +70,24 @@ class ApiError(Exception):
 
 
 # --------------------------------------------------------------------------- helpers
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
+
+
+def safe_cell(v):
+    """Stop spreadsheet apps from running a text value as a formula (CSV injection): prefix it with an apostrophe."""
+    if isinstance(v, str) and v.startswith(_FORMULA_START) and not re.fullmatch(r"[-+]?\d+(\.\d+)?", v):
+        return "'" + v
+    return v
+
+
+def safe_csv_frame(df: pd.DataFrame) -> pd.DataFrame:
+    out = df.copy()
+    for c in out.columns:
+        if pd.api.types.is_object_dtype(out[c]) or pd.api.types.is_string_dtype(out[c]):
+            out[c] = out[c].map(safe_cell)
+    return out
+
+
 def clean(v):
     """Make numpy/pandas values JSON-safe (NaN -> None)."""
     if isinstance(v, dict):
@@ -235,7 +255,7 @@ def run_audit(body: dict) -> dict:
     mt[num_cols] = mt[num_cols].astype(object).where(~mt["suppressed"].astype(bool), "hidden (under 10)")
     mt = mt.assign(threshold=thr, top_rating=top, filter="All departments" if dept == "All" else dept,
                    dataset=source)
-    metrics_csv = mt[["dimension", "group", "n", "selected", "selection_rate", "mgmt_rate", "impact_ratio", "p_value",
+    metrics_csv = safe_csv_frame(mt)[["dimension", "group", "n", "selected", "selection_rate", "mgmt_rate", "impact_ratio", "p_value",
                       "evidence", "ai_avg", "mgmt_avg", "score_gap", "tpr", "fpr", "status", "threshold", "top_rating",
                       "filter", "dataset"]].rename(columns={
         "selection_rate": "ai_top_rate", "mgmt_rate": "reference_top_rate", "impact_ratio": "disparate_impact_ratio",
@@ -502,11 +522,15 @@ def draft(body: dict, headers: dict, caller=None) -> dict:
     model = _model(body)
     _require_key(key, model)
     passages = kb.retrieve(payload)
+    _check_limit("report", headers)
+    started = time.time()
     try:
         out = _guarded(llm_report.build_messages(payload, passages), key, model, caller, "report", payload, passages,
                        _report_input_checks(payload))
     except llm_report.LLMError as e:
+        _log_ai("report", model, started, False)
         raise ApiError(str(e), 502)
+    _log_ai("report", model, started, True, out)
     return {**out, "requested_model": model, "key": key_source, "sources": passages}
 
 
@@ -536,13 +560,59 @@ def chat(body: dict, headers: dict, caller=None) -> dict:
     model = _model(body)
     _require_key(key, model)
     passages = kb.retrieve_for_question(history[-1]["content"])
+    _check_limit("chat", headers)
+    started = time.time()
     try:
         out = _guarded(llm_report.build_chat_messages(payload, history, passages), key, model, caller, "chat",
                        payload, passages, gate["checks"])
     except llm_report.LLMError as e:
+        _log_ai("chat", model, started, False)
         raise ApiError(str(e), 502)
+    _log_ai("chat", model, started, True, out)
     return {**out, "refused": False, "question": gate["text"], "requested_model": model, "key": key_source,
             "sources": passages}
+
+
+# --------------------------------------------------------------------------- usage limits and logging
+# The site is public, and AI calls cost money, so each visitor gets a small hourly allowance. Counts live in the
+# memory of the running function: good enough to stop casual abuse; set a spending limit in the Claude Console too.
+AI_LIMITS = {"report": int(os.environ.get("AI_REPORTS_PER_HOUR", "12")), "chat": int(os.environ.get("AI_CHATS_PER_HOUR", "40"))}
+AI_GLOBAL_PER_HOUR = int(os.environ.get("AI_CALLS_PER_HOUR_TOTAL", "300"))
+_usage: dict[str, list[float]] = {}
+
+
+def _visitor(headers: dict) -> str:
+    """A hash of the visitor's address: never stored or logged in the clear."""
+    ip = (headers.get("x-real-ip") or headers.get("x-forwarded-for") or "local").split(",")[0].strip()
+    return hashlib.sha256(("fa-salt:" + ip).encode()).hexdigest()[:16]
+
+
+def _check_limit(kind: str, headers: dict, now: float | None = None) -> None:
+    now = time.time() if now is None else now
+    cutoff = now - 3600
+    for k in list(_usage):
+        _usage[k] = [t for t in _usage[k] if t > cutoff]
+        if not _usage[k]:
+            del _usage[k]
+    mine = f"{kind}:{_visitor(headers)}"
+    if len(_usage.get(mine, [])) >= AI_LIMITS[kind]:
+        wait = int(60 - (now - _usage[mine][0]) // 60) if _usage.get(mine) else 60
+        raise ApiError(f"You have reached the limit of {AI_LIMITS[kind]} AI {'reports' if kind == 'report' else 'questions'} "
+                       f"an hour. Try again in about {max(1, wait)} minutes; the standard report is always available.", 429)
+    if sum(len(v) for v in _usage.values()) >= AI_GLOBAL_PER_HOUR:
+        raise ApiError("The AI is busy for this hour. The standard report is available in the meantime.", 429)
+    _usage.setdefault(mine, []).append(now)
+
+
+def _log_ai(kind: str, model: str, started: float, ok: bool, out: dict | None = None) -> None:
+    """One JSON line per AI call in the function logs: no audit figures, no text, no visitor details."""
+    rec = {"event": "ai_call", "kind": kind, "model": (out or {}).get("model") or model, "ms": int((time.time() - started) * 1000),
+           "ok": ok}
+    if out:
+        g = out.get("guardrails") or {}
+        rec.update({"chars": len(out.get("text") or ""), "checks_passed": g.get("passed"), "checks_total": g.get("total"),
+                    "retried": g.get("retried")})
+    print(json.dumps(rec), flush=True)
 
 
 # --------------------------------------------------------------------------- dispatcher
@@ -557,6 +627,17 @@ def handle(method: str, route: str, headers: dict, body: bytes) -> tuple[int, st
             return _json(200, {"documents": kb.documents(), "passages": [p.as_dict() for p in kb.library()]})
         if method == "GET" and route == "sample":
             return 200, "text/csv; charset=utf-8", SAMPLE_PATH.read_bytes()
+        if method == "POST" and route == "docx":
+            try:
+                data = json.loads(body.decode() or "{}")
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                raise ApiError("The request body is not valid JSON.")
+            import report_docx  # loaded only when a Word file is asked for
+            try:
+                out = report_docx.build(data if isinstance(data, dict) else {})
+            except ValueError as e:
+                raise ApiError(str(e))
+            return 200, "application/vnd.openxmlformats-officedocument.wordprocessingml.document", out
         if method == "POST" and route in ("audit", "report", "chat"):
             try:
                 data = json.loads(body.decode() or "{}")

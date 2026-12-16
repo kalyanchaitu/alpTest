@@ -9,10 +9,11 @@
 <script>try{const t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<a class="skip-link" href="#main">Skip to content</a>
 <div class="app">
   <nav class="side" aria-label="Main">
     <div class="brand">
@@ -51,7 +52,7 @@
       </div>
     </header>
 
-    <div class="content">
+    <div class="content" id="main" role="main" tabindex="-1">
       <div id="error" class="alert bad" role="alert" hidden></div>
 
       <section id="view-empty" class="view">
@@ -59,14 +60,14 @@
           <div class="lp-hero">
             <div class="lp-copy">
               <p class="lp-kicker">Fairness Auditor <span>for AI performance ratings</span></p>
-              <h1 class="lp-title">AI performance rating fairness audit</h1>
+              <h2 class="lp-title">AI performance rating fairness audit</h2>
               <p class="lp-lede">Evaluate AI-recommended employee performance ratings against independent reference assessments. Explore demographic disparities by gender, age and region, see whether each gap is real, and get remediation actions with owners and success criteria.</p>
               <div class="lp-cta">
                 <button type="button" class="btn primary lg" id="use-sample">Try it with sample data</button>
                 <label class="btn lg" for="file">Upload your ratings</label>
               </div>
               <ul class="lp-trust">
-                <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>Data stays in memory, never stored</li>
+                <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>Your file is never stored</li>
                 <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>Only group totals reach the AI</li>
                 <li><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7"/></svg>Results in seconds</li>
               </ul>
@@ -74,17 +75,18 @@
             <figure class="lp-shot" aria-label="Example audit result">
               <div class="shot-top"><span class="pill bad"><span class="dot bad"></span>Possible bias found</span><span class="shot-meta">Gender · 1,000 employees</span></div>
               <p class="shot-h">The AI recommends fewer top ratings for women.</p>
-              <svg class="shot-chart" viewBox="0 0 360 150" role="img" aria-label="Men 49 percent, women 37 percent recommended for a top rating; fairness line at 39 percent">
-                <text x="0" y="38" class="sl">Men</text>
-                <rect x="64" y="26" width="226" height="16" rx="4" class="b-ai"/><text x="282" y="38" text-anchor="end" class="sv in">49%</text>
-                <rect x="64" y="45" width="240" height="10" rx="3" class="b-ref"/>
-                <text x="0" y="98" class="sl">Women</text>
-                <rect x="64" y="86" width="170" height="16" rx="4" class="b-ai"/><text x="226" y="98" text-anchor="end" class="sv in">37%</text>
-                <rect x="64" y="105" width="221" height="10" rx="3" class="b-ref"/>
-                <line x1="244" x2="244" y1="14" y2="128" class="fl"/>
-                <text x="244" y="144" text-anchor="middle" class="fll">Fairness line</text>
+              <svg class="shot-chart" viewBox="0 0 360 150" role="img" aria-label="Men 49 percent, women 37 percent recommended for a top rating by the AI; independent assessment 52 and 48 percent; fairness line at 39 percent">
+                <rect x="64" y="14" width="179" height="114" class="zone"/>
+                <text x="0" y="45" class="sl">Men</text>
+                <rect x="64" y="32" width="225" height="20" rx="5" class="b-ai"/><text x="283" y="46" text-anchor="end" class="sv in">49%</text>
+                <rect x="302" y="28" width="3" height="28" rx="1.5" class="tick"/>
+                <text x="0" y="101" class="sl">Women</text>
+                <rect x="64" y="88" width="170" height="20" rx="5" class="b-bad"/><text x="226" y="102" text-anchor="end" class="sv in">37%</text>
+                <rect x="284" y="84" width="3" height="28" rx="1.5" class="tick"/>
+                <line x1="243" x2="243" y1="10" y2="128" class="fl"/>
+                <text x="243" y="144" text-anchor="middle" class="fll">Fairness line 39%</text>
               </svg>
-              <div class="shot-key"><span><i class="k-ai"></i>AI recommendation</span><span><i class="k-ref"></i>Independent reference</span></div>
+              <div class="shot-key"><span><i class="k-ai"></i>AI recommendation</span><span><i class="k-tick"></i>Assessment</span><span><i class="k-zone"></i>Below fairness line</span></div>
               <div class="shot-stats">
                 <div><b class="bad-t">0.75</b><span>Disparate impact ratio</span></div>
                 <div><b>p &lt; 0.001</b><span>Likely real</span></div>
@@ -122,7 +124,7 @@
                 <span class="m-meta">False positive rate gap · flag above 10 points</span>
               </article>
             </div>
-            <p class="lp-note">Equalized odds holds when both rate gaps are within the threshold. Every gap is tested for chance (Fisher's exact test), and you also get a function heatmap, rating distribution and average score comparison. Groups under 30 people aren't judged and groups under 10 are hidden; every threshold is adjustable.</p>
+            <p class="lp-note">Equalized odds holds when both rate gaps are within the threshold. Every gap is tested for chance (Fisher's exact test), and you also see where each gap is largest by function, the rating-band mix and average scores. Groups under 30 people aren't judged and groups under 10 are hidden; every threshold is adjustable.</p>
           </section>
 
           <section class="lp-sec" aria-labelledby="lp-how">
@@ -158,6 +160,7 @@
 
       <div class="controls" id="ctl-bar" hidden>
         <div class="ctl-right">
+          <button type="button" class="thr-changed" id="thr-changed" hidden></button>
           <label class="ctl" id="dept-ctl">Function <select id="dept-select"></select></label>
           <label class="ctl">Top rating means <select id="top-select"></select></label>
         </div>
@@ -165,6 +168,7 @@
 
       <section id="view-overview" class="view" hidden>
         <p class="ov-line" id="ov-line"></p>
+        <div class="ov-compare" id="ov-compare"></div>
         <div id="notices"></div>
         <div class="banner" id="ov-banner"></div>
         <div class="dim-cards" id="dim-summary"></div>
@@ -289,22 +293,23 @@
     <fieldset><legend>Reference rating comes from</legend><div id="ref-opts" class="checks"></div>
       <p class="hint">Either way it must be made without seeing the AI recommendation. This changes the wording and caveats, not the figures.</p></fieldset>
     <fieldset id="thr-set">
-      <legend>Thresholds <button type="button" class="link-btn" id="thr-reset">Reset to charter defaults</button></legend>
+      <legend>Thresholds <button type="button" class="link-btn" id="thr-reset">Reset to defaults</button></legend>
       <label class="rlab" for="thr">Disparate impact ratio: flag below</label>
-      <div class="range"><input type="range" id="thr" min="0.5" max="0.95" step="0.05" value="0.8"><output id="thr-out">0.80</output></div>
+      <div class="range"><input type="range" id="thr" min="0.5" max="0.95" step="0.01" value="0.8"><output id="thr-out">0.80</output></div>
       <label class="rlab" for="par">Statistical parity difference: flag above</label>
       <div class="range"><input type="range" id="par" min="1" max="30" step="1" value="10"><output id="par-out">10 pts</output></div>
       <label class="rlab" for="eo">Equal opportunity and false positive rate differences: flag above</label>
       <div class="range"><input type="range" id="eo" min="1" max="30" step="1" value="10"><output id="eo-out">10 pts</output></div>
       <label class="rlab" for="minn">Minimum group size to judge</label>
       <div class="range"><input type="range" id="minn" min="10" max="100" step="5" value="30"><output id="minn-out">30</output></div>
-      <p class="hint">Charter defaults: 0.80 (four-fifths rule), 10 points, 10 points, 30 people. Thresholds are proposals for faculty input.</p>
+      <p class="hint">Defaults: 0.80 (the four-fifths rule), 10 points, 10 points and 30 people. Changing a threshold changes every page and the AI report.</p>
     </fieldset>
-    <fieldset>
-      <legend><label for="model">AI model</label></legend>
+    <details class="adv">
+      <summary>Advanced: AI model</summary>
+      <label class="rlab" for="model">Model that writes the report and answers questions</label>
       <select id="model"><option>Loading models…</option></select>
       <p class="hint" id="ai-status"></p>
-    </fieldset>
+    </details>
     <div class="row end"><button class="btn primary" value="close">Done</button></div>
   </form>
 </dialog>
@@ -312,5 +317,6 @@
 <div class="toasts" id="toasts" aria-live="polite"></div>
 <div id="tip" class="tip" role="tooltip" hidden></div>
 <script src="app.js"></script>
+<script defer src="/_vercel/insights/script.js"></script>
 </body>
 </html>

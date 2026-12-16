@@ -69,7 +69,9 @@ Charts follow one colour rule: red means a group is below the fairness line (or 
 
 - **Summary: is there a problem?** A verdict card across all dimensions with the most affected groups, then one card per dimension: status, one plain sentence (e.g. "Women get top ratings 0.75× as often as men"), and a mini bar chart of each group's AI top-rating rate against the fairness line. Select a card to open that dimension. A short guide explains the four checks.
 - **Dimension page (e.g. Gender):** a one-line finding, the four checks as a compact strip (point at one for its library name and limit), then three charts, each answering one question: (1) *Does the AI give some groups fewer top ratings?* (AI vs reference top-rating rate with the fairness line); (2) *Does it miss strong performers in some groups?* (share of strong performers the AI recommends, per group); (3) *In which functions is the gap biggest?* (gap between the highest- and lowest-rated group in each function, sorted). "More detail" folds away the full figures table, rating bands and average scores.
-- **Report:** the AI-drafted remediation report, the standard report and figures downloads, what the AI receives and the reference library.
+- **Report:** the AI-drafted remediation report with reviewer sign-off, downloads as **PDF** (a print-ready page with a chart per dimension; choose "Save as PDF"), **Word** (.docx with key-figures tables) or Markdown, the standard report and figures CSV, **saved reports** (every generated report is kept in this browser, up to 25, to reopen, download or delete), what the AI receives and the reference library.
+- **Progress over time:** on the Summary, "Save this audit for comparison" keeps the group figures in this browser (also saved with every AI report). Choose a saved audit under **Compare with** and each card shows how the most affected group's ratio moved ("0.75 → 0.82, improved"), with the earlier rate marked on each bar.
+- **Interactive charts:** charts grow in when a page opens or the figures change; pointing at a row focuses it; clicking a group (or pressing Enter on it) highlights it in every chart on the page; the slider above chart 1 moves the fairness line live and re-runs the audit when released. A chip in the filter bar shows any threshold that differs from its default, with a one-click reset.
 - **Data check: can we trust the input?** Rows loaded, audited and left out, personal columns removed, data-quality findings, group sizes, missing values per column, the audit settings, a 50-row preview and a download of the data as audited.
 
 The four checks, in plain words:
@@ -81,9 +83,9 @@ The four checks, in plain words:
 | Strong performers missed | Among people the reference rates highly, does the AI recommend fewer in some groups? | Equal opportunity difference | Above 10 points |
 | Others favoured | Among everyone else, does the AI still recommend more in some groups? | False positive rate difference | Above 10 points |
 
-- **Remediation report:** an AI-drafted narrative (executive summary, findings, likely causes, actions table with owners and timing, monitoring), a rule-based report that always works, and downloads (.md report, .csv metrics).
+- **Remediation report:** an AI-drafted narrative (executive summary, findings, likely causes, actions table with owners and timing, monitoring), a rule-based report that always works, and downloads (PDF, Word, Markdown, CSV figures).
 - **Ask the model:** a chat about the results, with suggested questions.
-- **Settings:** choose up to three dimensions and where the reference rating comes from, adjust all four thresholds with sliders (disparate impact ratio, statistical parity difference, equal opportunity and false positive rate differences, minimum group size) or reset them to the charter defaults, and pick the model.
+- **Settings:** choose up to three dimensions and where the reference rating comes from, adjust all four thresholds with sliders (disparate impact ratio, statistical parity difference, equal opportunity and false positive rate differences, minimum group size) or reset them to the defaults; the model is under **Advanced**.
 
 ## AI guardrails
 
@@ -169,7 +171,7 @@ The *audited* AI (the tool that suggested the ratings) is simulated in the synth
 
 ## Run locally
 
-Needs Python 3.10+ with pandas and numpy only.
+Needs Python 3.10+ with pandas, numpy and python-docx (for the Word download).
 
 ```bash
 python -m venv .venv
@@ -178,11 +180,11 @@ pip install -r requirements.txt
 python dev_server.py               # then open http://localhost:8000
 ```
 
-For the AI report and chat, set a key first: `export OPENROUTER_API_KEY=sk-or-...` (Windows: `set OPENROUTER_API_KEY=sk-or-...`). The page never asks for or accepts a user's own key; only the server's key is used.
+For the AI report and chat, set a key first: `export ANTHROPIC_API_KEY=...` or `export OPENROUTER_API_KEY=sk-or-...` (Windows: `set ...`). The page never asks for or accepts a user's own key; only the server's key is used.
 
 Or open the repository in GitHub Codespaces: the dev container installs the requirements and starts the dashboard on port 8000.
 
-Tests: `pip install pytest && pytest -q`.
+Tests: `pip install pytest playwright && python -m playwright install chromium && pytest -q tests`. The unit tests need no network. The browser tests (`tests/e2e/`) start the dashboard on a local port with a stand-in AI, so no key is used and nothing is spent. A GitHub Action (`.github/workflows/tests.yml`) runs both on every push.
 
 ## Deploy on Vercel (free)
 
@@ -217,15 +219,17 @@ Bands follow the performance template: 90+ Outstanding, 80–89 Exceeds Expectat
 ```
 public/index.html, app.js, style.css   Web dashboard (no build step, no libraries)
 api/index.py                           Vercel entry point: routes /api/* to webapi.py
-webapi.py                              API: audit, report, chat, models, sample, kb
+webapi.py                              API: audit, report, chat, docx, models, sample, kb; AI usage limits and call logging
+report_docx.py                         Word (.docx) export of a report
 kb.py, kb/                             Reference library and BM25 retrieval for grounded reports (RAG)
 audit.py                               Metrics, recommendations and rule-based report (pandas only)
 llm_report.py                          Prompts, OpenRouter client and the number check
 guardrails.py                          AI guardrails: input checks, output checks, rewrite and removal
 dev_server.py                          Local server: same page and API on http://localhost:8000
 data/sample_performance_ratings.csv    Synthetic sample data
-tests/                                 Tests: API, retrieval, analysis guardrails, AI red-team set (no network)
-vercel.json, requirements.txt          Deployment (only pandas and numpy are installed)
+tests/                                 Unit tests: API, retrieval, analysis guardrails, AI red-team set (no network)
+tests/e2e/                             Browser tests (Playwright) with a stand-in AI
+vercel.json, requirements.txt          Deployment and security headers (pandas, numpy, python-docx)
 streamlit_app/                         Earlier Streamlit version, kept as a fallback
 .devcontainer/                         GitHub Codespaces setup
 ```
@@ -255,6 +259,14 @@ The dashboard compares the best- and worst-treated groups (Fairlearn's conventio
 - The four-fifths rule is a screening heuristic, not a legal test. Treat flagged results as prompts for investigation and review them with HR and legal or compliance colleagues.
 - Out of scope: retraining the AI model.
 
-## Limits of the shared deployment
+## Limits of the shared deployment and safeguards
 
-The API is public, so anyone with the link can use the shared OpenRouter key's daily free requests. That's fine for a course demo; for wider use, add sign-in or rate limiting. Users are never asked for their own key: keys stay server-side only.
+The site is public and AI calls are paid, so:
+
+- **Usage limits:** each visitor gets 12 AI reports and 40 questions an hour, and the whole site 300 AI calls an hour (change with `AI_REPORTS_PER_HOUR`, `AI_CHATS_PER_HOUR`, `AI_CALLS_PER_HOUR_TOTAL`). Counts are kept in the running function's memory, with visitor addresses stored only as hashes; this stops casual abuse but is not a hard guarantee across instances, so also **set a monthly spending limit in the Claude Console**. For wider use, add sign-in.
+- **Logging:** each AI call writes one JSON line to the function logs (kind, model, time taken, success, guardrail result), with no audit figures, text or visitor details. Vercel Web Analytics counts page views without cookies.
+- **Security headers** (`vercel.json`): a Content-Security-Policy (only this site's own scripts, plus the theme script by hash), no framing, nosniff, a strict referrer policy and no camera, microphone or location access. `dev_server.py` sends the same headers.
+- **CSV downloads** prefix text cells that start with `=`, `+`, `-` or `@` with an apostrophe, so a crafted upload cannot run a formula in Excel.
+- **Browser storage:** saved reports and saved audits stay in the browser that made them (group-level figures only). They are not shared with the team and are removed if the site's data is cleared.
+
+Users are never asked for their own key: keys stay server-side only.

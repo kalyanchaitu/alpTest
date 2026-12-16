@@ -1,8 +1,9 @@
 """Run the web dashboard locally:  python dev_server.py   then open http://localhost:8000
 
 Serves public/ and the same /api/* routes as the Vercel deployment. Needs only pandas and numpy.
-For AI features, set OPENROUTER_API_KEY first.
+For AI features, set ANTHROPIC_API_KEY (or OPENROUTER_API_KEY) first.
 """
+import json
 import os
 import sys
 from functools import partial
@@ -14,7 +15,17 @@ sys.path.insert(0, str(ROOT))
 import webapi  # noqa: E402
 
 
+# The same security headers as the live site (vercel.json), so local runs and tests catch policy problems.
+_HEADERS = [(h["key"], h["value"]) for rule in json.loads((ROOT / "vercel.json").read_text()).get("headers", [])
+            for h in rule["headers"]]
+
+
 class Handler(SimpleHTTPRequestHandler):
+    def end_headers(self):
+        for k, v in _HEADERS:
+            self.send_header(k, v)
+        super().end_headers()
+
     def _api(self, method: str, body: bytes = b""):
         status, ctype, out = webapi.handle(method, self.path.split("?")[0][len("/api/"):], dict(self.headers), body)
         self.send_response(status)
@@ -42,7 +53,7 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
     server = ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, directory=str(ROOT / "public")))
-    print(f"AI Bias Audit dashboard on http://localhost:{port}  (Ctrl+C to stop)")
+    print(f"Fairness Auditor on http://localhost:{port}  (Ctrl+C to stop)")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
