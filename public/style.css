@@ -896,3 +896,34 @@ table.data.dimsum td.go { color: var(--accent); font-size: 13px; text-align: rig
   #nav .nav-dot { margin-left: 6px; }
   #nav .nav-label { display: none; }
 }
+
+/* ---------------- chart polish (Dec 2026) ---------------- */
+:root { --zone: rgba(214, 69, 69, .07); --gap-bad: rgba(214, 69, 69, .18); --gap-ok: rgba(91, 112, 131, .16); --row-band: rgba(91, 112, 131, .05); }
+:root[data-theme="dark"] { --zone: rgba(229, 83, 75, .10); --gap-bad: rgba(229, 83, 75, .26); --gap-ok: rgba(127, 147, 168, .20); --row-band: rgba(255, 255, 255, .03); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --zone: rgba(229, 83, 75, .10); --gap-bad: rgba(229, 83, 75, .26); --gap-ok: rgba(127, 147, 168, .20); --row-band: rgba(255, 255, 255, .03); } }
+.chart svg .ink { fill: var(--ink); }
+.chart svg .lbl { font-size: 13px; font-weight: 550; }
+.chart svg .val { font-size: 13px; font-weight: 650; }
+.chart svg .small-b { font-weight: 650; }
+.chart svg .axis-t { font-size: 11.5px; fill: var(--ink-3); }
+.chart svg rect.zone { fill: var(--zone); }
+.chart svg rect.band { fill: var(--row-band); }
+.chart svg rect.ref-tick { fill: var(--ink); }
+.chart svg path.gap-bad { fill: var(--gap-bad); }
+.chart svg path.gap-ok { fill: var(--gap-ok); }
+.chart svg line.db-ok { stroke: var(--bar-small); stroke-width: 3; stroke-linecap: round; }
+.chart svg line.db-bad { stroke: var(--st-bad); stroke-width: 3; stroke-linecap: round; opacity: .55; }
+.chart svg circle.dot-hi { fill: var(--bg); stroke: var(--bar); stroke-width: 2.5; }
+.chart svg circle.dot-lo { stroke: var(--bg); stroke-width: 2; }
+.chart svg text.seg-t { font-size: 11px; font-weight: 600; fill: var(--ink); stroke: none; }
+.chart svg text.seg-t.light { fill: #fff; }
+:root[data-theme="dark"] .chart svg text.seg-t { fill: #fff; }
+:root[data-theme="dark"] .chart svg text.seg-t.light { fill: #1b222b; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .chart svg text.seg-t { fill: #fff; } :root:not([data-theme="light"]) .chart svg text.seg-t.light { fill: #1b222b; } }
+.key .sw.tick { width: 3px; height: 14px; border-radius: 2px; background: var(--ink); }
+.key .sw.zone { background: var(--zone); outline: 1px solid rgba(214, 69, 69, .25); }
+.key .sw.gapk { background: var(--gap-ok); }
+.key .sw.dotk { width: 11px; height: 11px; border-radius: 50%; background: var(--bar); }
+.key .sw.dotk.hi { background: var(--bg); border: 2.5px solid var(--bar); box-sizing: border-box; }
+:root[data-theme="dark"] .chart text.in-bar { fill: #10151c; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .chart text.in-bar { fill: #10151c; } }

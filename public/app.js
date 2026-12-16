@@ -296,7 +296,7 @@ function renderOverview() {
     return `<article class="dcard ${st[0]}" data-i="${x.i}" tabindex="0" role="button" aria-label="${esc(label(x.r.dim))}: ${st[1]}. Open">
       <header><h3>${esc(label(x.r.dim))}</h3><span class="pill ${st[0]}"><span class="dot ${st[0]}"></span>${st[1]}</span></header>
       <p class="dc-say">${dimSentence(x.r)}</p>
-      <div class="mb"><div class="mb-cap">Share given a top rating by the AI</div>${bars}
+      <div class="mb"><div class="mb-cap">Share given a top rating by the AI · dashed line = fairness line</div>${bars}
         <span class="mb-line" style="left:calc(var(--mb-name) + (100% - var(--mb-name) - var(--mb-val)) * ${(line / max).toFixed(4)})" title="Fairness line: ${pct(line)}"></span></div>
       <footer>Open ${esc(label(x.r.dim).toLowerCase())} <span aria-hidden="true">›</span></footer>
     </article>`;
@@ -477,53 +477,80 @@ const STATUS_FILL = { bad: "var(--st-bad)", warn: "var(--bar)", ok: "var(--bar)"
 const KEY_AI = `<span><span class="sw" style="background:var(--bar)"></span>AI recommendation</span>`;
 const KEY_BAD = `<span><span class="sw" style="background:var(--st-bad)"></span>Below the fairness line</span>`;
 function keyRef() { return `<span><span class="sw" style="background:var(--bar-ref)"></span>${state.data.settings.ref_source === "manager" ? "Manager's rating" : "Independent assessment"}</span>`; }
+/* Round axis steps: 5, 10, 20 or 25 points. */
+function niceTicks(max) {
+  const step = [0.05, 0.1, 0.2, 0.25].find((st) => max / st <= 5) || 0.25, out = [];
+  for (let t = 0; t <= max + 1e-9; t += step) out.push(+t.toFixed(4));
+  return out;
+}
+function niceTop(v) { const st = [0.05, 0.1, 0.2, 0.25].find((s) => (v * 1.08) / s <= 5) || 0.25; return Math.min(1, Math.ceil((v * 1.08) / st) * st); }
+function gridX(tk, sx, y1, y2, fmt) {
+  return tk.map((t) => `<line class="grid" x1="${sx(t)}" x2="${sx(t)}" y1="${y1}" y2="${y2}"/><text x="${sx(t)}" y="${y2 + 16}" text-anchor="middle" class="axis-t">${fmt(t)}</text>`).join("");
+}
+const refName = () => (state.data.settings.ref_source === "manager" ? "Manager's rating" : "Independent assessment");
+const KEY_TICK = () => `<span><span class="sw tick"></span>${refName()}</span>`;
+const KEY_ZONE = `<span><span class="sw zone"></span>Below the fairness line</span>`;
+
+/* Question 1: one bar per group (AI), a tick for the reference rating, and the zone below the fairness line shaded. */
 function chartRates(r, W) {
-  const d = state.data, g = visible(r), truth = d.has_truth, LAB = 118, PADR = 52;
+  const d = state.data, g = visible(r), truth = d.has_truth, LAB = W < 640 ? 100 : 124, PADR = 56;
   const ref = g.find((x) => x.group === r.reference), line = ref.selection_rate * d.settings.thr;
-  const max = niceMax(Math.max(line, ...g.map((x) => x.selection_rate), ...(truth ? g.map((x) => x.mgmt_rate || 0) : [0])));
-  const bh = 18, gap = 3, rbh = 10, rowH = truth ? bh + gap + rbh + 22 : bh + 24, top = 30;
-  const H = top + g.length * rowH + 24, pw = W - LAB - PADR, sx = (v) => LAB + (v / max) * pw;
-  let s = ticks(max).map((t) => `<line class="grid" x1="${sx(t)}" x2="${sx(t)}" y1="${top - 6}" y2="${H - 22}"/><text x="${sx(t)}" y="${H - 6}" text-anchor="middle">${Math.round(t * 100)}%</text>`).join("");
+  const max = niceTop(Math.max(line, ...g.map((x) => x.selection_rate), ...(truth ? g.map((x) => x.mgmt_rate || 0) : [0])));
+  const bh = 22, rowH = truth ? bh + 34 : bh + 24, top = 34;
+  const H = top + g.length * rowH, pw = W - LAB - PADR, sx = (v) => LAB + (v / max) * pw, yEnd = H - 8;
+  let s = `<rect x="${LAB}" y="${top - 12}" width="${sx(line) - LAB}" height="${yEnd - top + 12}" class="zone"/>`;
+  s += gridX(niceTicks(max), sx, top - 12, yEnd, (t) => `${Math.round(t * 100)}%`);
   g.forEach((x, i) => {
-    const y0 = top + i * rowH + 4, tip = esc(tipGroup(r, x));
-    s += rowLabel(x, y0 + bh / 2 + (truth ? 2 : 0), LAB, true);
-    s += `<rect class="hit" x="${LAB}" y="${y0 - 4}" width="${pw + PADR}" height="${rowH - 10}" data-tip="${tip}"/>`;
-    s += `<path d="${barPath(LAB, y0, sx(x.selection_rate) - LAB, bh)}" style="fill:${STATUS_FILL[x.status] || STATUS_FILL.ok}" data-tip="${tip}"/>`;
-    s += valLabel(sx(x.selection_rate), sx(line), y0 + bh / 2, pct(x.selection_rate), sx(x.selection_rate) - LAB);
-    if (truth) {
-      const y1 = y0 + bh + gap;
-      s += `<path d="${barPath(LAB, y1, sx(x.mgmt_rate) - LAB, rbh, 3)}" style="fill:var(--bar-ref)" data-tip="${tip}"/>`;
-      s += `<text x="${sx(x.mgmt_rate) + 6}" y="${y1 + rbh / 2}" dominant-baseline="middle" class="small-t">${pct(x.mgmt_rate)}</text>`;
+    const y0 = top + i * rowH, tip = esc(tipGroup(r, x)), xe = sx(x.selection_rate);
+    s += `<rect class="hit" x="0" y="${y0 - 6}" width="${W}" height="${rowH - 4}" data-tip="${tip}"/>`;
+    s += `<text x="${LAB - 14}" y="${y0 + bh / 2 - 7}" text-anchor="end" dominant-baseline="middle" class="ink lbl">${esc(gname(x))}${x.status === "small" ? " *" : ""}</text>
+          <text x="${LAB - 14}" y="${y0 + bh / 2 + 10}" text-anchor="end" dominant-baseline="middle" class="axis-t">${x.n} people</text>`;
+    s += `<path d="${barPath(LAB, y0, xe - LAB, bh, 5)}" style="fill:${STATUS_FILL[x.status] || STATUS_FILL.ok}" data-tip="${tip}"/>`;
+    const xt0 = truth && x.mgmt_rate != null ? sx(x.mgmt_rate) : null;
+    const tickHits = xt0 != null && xt0 > xe - 52 && xt0 < xe + 4;   // the tick would cut through a label inside the bar end
+    s += xe - LAB > 56 && !tickHits
+      ? `<text x="${xe - 9}" y="${y0 + bh / 2}" text-anchor="end" dominant-baseline="middle" class="in-bar val">${pct(x.selection_rate)}</text>`
+      : `<text x="${Math.max(xe, xt0 || 0) + 9}" y="${y0 + bh / 2}" dominant-baseline="middle" class="ink val">${pct(x.selection_rate)}</text>`;
+    if (truth && x.mgmt_rate != null) {
+      const xt = sx(x.mgmt_rate);
+      s += `<rect x="${xt - 1.5}" y="${y0 - 4}" width="3" height="${bh + 8}" rx="1.5" class="ref-tick" data-tip="${tip}"/>`;
+      s += `<text x="${xt}" y="${y0 + bh + 15}" text-anchor="middle" class="axis-t">${pct(x.mgmt_rate)}</text>`;
     }
   });
-  s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 6}" y2="${H - 22}"/>`;
-  s += `<line class="ref" x1="${sx(line)}" x2="${sx(line)}" y1="${top - 10}" y2="${H - 22}"/>
-        <text x="${sx(line)}" y="${top - 16}" text-anchor="middle" class="ink">Fairness line ${pct(line)}</text>`;
-  return `<div class="key">${KEY_AI}${truth ? keyRef() : ""}${g.some((x) => x.status === "bad") ? KEY_BAD : ""}</div>
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Share of each group the AI recommends for a top rating${truth ? ", with the reference rating's rate" : ""}">${s}</svg>`;
+  s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 12}" y2="${yEnd}"/>`;
+  s += `<line class="ref" x1="${sx(line)}" x2="${sx(line)}" y1="${top - 16}" y2="${yEnd}"/>
+        <text x="${sx(line)}" y="${top - 22}" text-anchor="middle" class="ink small-b">Fairness line ${pct(line)}</text>`;
+  return `<div class="key">${KEY_AI}${truth ? KEY_TICK() : ""}${KEY_ZONE}</div>
+    <svg viewBox="0 0 ${W} ${H + 18}" role="img" aria-label="Share of each group the AI recommends for a top rating${truth ? ", with the reference rating marked" : ""}">${s}</svg>`;
 }
 
-/* Question 2: of the strong performers (per the reference rating), the share the AI also recommends. One bar per group. */
+/* Question 2: of the strong performers (per the reference rating), the share the AI also recommends.
+   The faint segment after each bar is the shortfall against the best group. */
 function chartTpr(r, W) {
-  const d = state.data, g = visible(r).filter((x) => x.tpr != null), LAB = 118, PADR = 110, thr = d.options.thresholds.equalised_odds;
+  const d = state.data, g = visible(r).filter((x) => x.tpr != null), narrow = W < 640, LAB = narrow ? 100 : 124, PADR = narrow ? 110 : 210, thr = d.options.thresholds.equalised_odds;
   if (!g.length) return `<div class="note-box">No strong performers to compare.</div>`;
-  const best = Math.max(...g.map((x) => x.tpr));
-  const bh = 18, rowH = bh + 22, top = 8, H = top + g.length * rowH + 22, pw = W - LAB - PADR, sx = (v) => LAB + (v || 0) * pw;
-  let s = ticks(1).map((t) => `<line class="grid" x1="${sx(t)}" x2="${sx(t)}" y1="${top - 4}" y2="${H - 20}"/><text x="${sx(t)}" y="${H - 6}" text-anchor="middle">${Math.round(t * 100)}%</text>`).join("");
+  const bestG = g.reduce((a, b) => (b.tpr > a.tpr ? b : a)), best = bestG.tpr;
+  const bh = 22, rowH = bh + 22, top = 10, H = top + g.length * rowH, pw = W - LAB - PADR, sx = (v) => LAB + (v || 0) * pw, yEnd = H - 8;
+  let s = gridX(niceTicks(1), sx, top - 6, yEnd, (t) => `${Math.round(t * 100)}%`);
   let anyBad = false;
   g.forEach((x, i) => {
-    const y0 = top + i * rowH + 4, bad = x.status !== "small" && best - x.tpr > thr;
+    const y0 = top + i * rowH, short = best - x.tpr, bad = x.status !== "small" && short > thr, xe = sx(x.tpr);
     anyBad = anyBad || bad;
     const strong = x.tp != null ? x.tp + x.fn : null;
     const tip = esc(`<b>${gname(x)}</b><br>${strong != null ? `${x.tp} of ${strong} strong performers` : pct(x.tpr, 1) + " of strong performers"} recommended for a top rating<br>Others recommended anyway: ${x.fp != null ? `${x.fp} of ${x.fp + x.tn}` : pct(x.fpr, 1)}`);
-    s += rowLabel(x, y0 + bh / 2 - 7, LAB);
-    s += `<rect class="hit" x="${LAB}" y="${y0 - 4}" width="${pw + PADR}" height="${rowH - 6}" data-tip="${tip}"/>`;
-    s += `<path d="${barPath(LAB, y0, sx(x.tpr) - LAB, bh)}" style="fill:${bad ? "var(--st-bad)" : "var(--bar)"}" data-tip="${tip}"/>`;
-    s += `<text x="${sx(x.tpr) + 6}" y="${y0 + bh / 2}" dominant-baseline="middle" class="ink">${pct(x.tpr)}${strong != null ? `<tspan class="small-t"> of ${strong}</tspan>` : ""}</text>`;
+    s += `<rect class="hit" x="0" y="${y0 - 6}" width="${W}" height="${rowH - 4}" data-tip="${tip}"/>`;
+    s += `<text x="${LAB - 14}" y="${y0 + bh / 2}" text-anchor="end" dominant-baseline="middle" class="ink lbl">${esc(gname(x))}${x.status === "small" ? " *" : ""}</text>`;
+    if (short > 0.005) s += `<path d="${barPath(xe - 6, y0, sx(best) - xe + 6, bh, 5)}" class="${bad ? "gap-bad" : "gap-ok"}" data-tip="${tip}"/>`;
+    s += `<path d="${barPath(LAB, y0, xe - LAB, bh, 5)}" style="fill:${bad ? "var(--st-bad)" : "var(--bar)"}" data-tip="${tip}"/>`;
+    const xl = sx(best) + 10;
+    s += `<text x="${xl}" y="${y0 + bh / 2}" dominant-baseline="middle"><tspan class="ink val">${pct(x.tpr)}</tspan>${narrow
+      ? (short > 0.005 ? `<tspan class="${bad ? "ink small-b" : "axis-t"}" dx="8">−${Math.round(short * 100)} pts</tspan>` : "")
+      : `${strong != null ? `<tspan class="axis-t" dx="5">of ${strong}</tspan>` : ""}${short > 0.005
+      ? `<tspan class="${bad ? "ink small-b" : "axis-t"}" dx="10">${Math.round(short * 100)} pts below ${esc(gname(bestG))}</tspan>` : `<tspan class="axis-t" dx="10">highest</tspan>`}`}</text>`;
   });
-  s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 4}" y2="${H - 20}"/>`;
-  return `<div class="key">${KEY_AI}${anyBad ? `<span><span class="sw" style="background:var(--st-bad)"></span>More than ${Math.round(thr * 100)} pts below the best group</span>` : ""}</div>
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Share of strong performers the AI recommends for a top rating, by group">${s}</svg>`;
+  s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 6}" y2="${yEnd}"/>`;
+  return `<div class="key">${KEY_AI}<span><span class="sw gapk"></span>Shortfall against the highest group</span>${anyBad ? `<span><span class="sw" style="background:var(--st-bad)"></span>More than ${Math.round(thr * 100)} pts short</span>` : ""}</div>
+    <svg viewBox="0 0 ${W} ${H + 18}" role="img" aria-label="Share of strong performers the AI recommends for a top rating, by group">${s}</svg>`;
 }
 
 /* Question 3: per function, the gap between the groups with the highest and lowest AI top-rating rate. */
@@ -545,39 +572,42 @@ function funcGaps(r) {
     : "";
   return rows.length ? { rows, few, thr, read } : null;
 }
+/* Question 3: per function, a dot for the lowest- and the highest-rated group, joined by a line. */
 function chartFunc(r, fn, W) {
-  const LAB = 118, PADR = 230, bh = 16, rowH = bh + 16, top = 8, rows = fn.rows;
-  const max = Math.max(0.2, ...rows.map((x) => x.gap)) * 1.08;
-  const H = top + rows.length * rowH + 22, pw = W - LAB - PADR, sx = (v) => LAB + (v / max) * pw;
-  const step = max > 0.4 ? 0.2 : 0.1;
-  let s = "";
-  for (let t = 0; t <= max + 1e-9; t += step) s += `<line class="grid" x1="${sx(t)}" x2="${sx(t)}" y1="${top - 4}" y2="${H - 20}"/><text x="${sx(t)}" y="${H - 6}" text-anchor="middle">${Math.round(t * 100)} pts</text>`;
+  const narrow = W < 640, LAB = narrow ? 100 : 124, PADR = narrow ? 76 : 250, rowH = 36, top = 12, rows = fn.rows;
+  const max = niceTop(Math.max(...rows.map((x) => x.hi.rate)));
+  const H = top + rows.length * rowH, pw = W - LAB - PADR, sx = (v) => LAB + (v / max) * pw, yEnd = H - 6;
+  let s = gridX(niceTicks(max), sx, top - 8, yEnd, (t) => `${Math.round(t * 100)}%`);
   rows.forEach((x, i) => {
-    const y0 = top + i * rowH + 4, bad = x.gap > fn.thr;
-    const detail = `${shortName(r.dim, x.lo.c)} ${pct(x.lo.rate)} vs ${shortName(r.dim, x.hi.c)} ${pct(x.hi.rate)}`;
-    const tip = esc(`<b>${x.fn}</b><br>${shortName(r.dim, x.lo.c)}: ${pct(x.lo.rate, 1)} of ${x.lo.n} given a top rating<br>${shortName(r.dim, x.hi.c)}: ${pct(x.hi.rate, 1)} of ${x.hi.n}`);
-    s += `<text x="${LAB - 12}" y="${y0 + bh / 2}" text-anchor="end" dominant-baseline="middle" class="ink">${esc(x.fn)}</text>`;
-    s += `<rect class="hit" x="${LAB}" y="${y0 - 4}" width="${pw + PADR}" height="${rowH - 4}" data-tip="${tip}"/>`;
-    s += `<path d="${barPath(LAB, y0, Math.max(2, sx(x.gap) - LAB), bh)}" style="fill:${bad ? "var(--st-bad)" : "var(--bar)"}" data-tip="${tip}"/>`;
-    s += `<text x="${sx(x.gap) + 6}" y="${y0 + bh / 2}" dominant-baseline="middle"><tspan class="ink">${(x.gap * 100).toFixed(1)} pts</tspan><tspan dx="8">${esc(detail)}</tspan></text>`;
+    const y = top + i * rowH + rowH / 2 - 6, bad = x.gap > fn.thr, x1 = sx(x.lo.rate), x2 = sx(x.hi.rate);
+    const lo = shortName(r.dim, x.lo.c), hi = shortName(r.dim, x.hi.c);
+    const tip = esc(`<b>${x.fn}</b><br>${lo}: ${pct(x.lo.rate, 1)} of ${x.lo.n} given a top rating<br>${hi}: ${pct(x.hi.rate, 1)} of ${x.hi.n}<br>Gap ${(x.gap * 100).toFixed(1)} pts`);
+    s += `<rect class="hit" x="0" y="${y - rowH / 2 + 2}" width="${W}" height="${rowH - 4}" data-tip="${tip}"/>`;
+    if (i % 2 === 0) s += `<rect x="${LAB}" y="${y - rowH / 2 + 2}" width="${pw}" height="${rowH - 4}" rx="4" class="band"/>`;
+    s += `<text x="${LAB - 14}" y="${y}" text-anchor="end" dominant-baseline="middle" class="ink lbl">${esc(x.fn)}</text>`;
+    s += `<line x1="${x1}" x2="${x2}" y1="${y}" y2="${y}" class="${bad ? "db-bad" : "db-ok"}"/>`;
+    s += `<circle cx="${x2}" cy="${y}" r="6.5" class="dot-hi"/>`;
+    s += `<circle cx="${x1}" cy="${y}" r="6.5" style="fill:${bad ? "var(--st-bad)" : "var(--bar)"}" class="dot-lo"/>`;
+    s += `<text x="${LAB + pw + 18}" y="${y}" dominant-baseline="middle"><tspan class="${bad ? "ink small-b" : "ink"}">${(x.gap * 100).toFixed(1)} pts</tspan>${narrow ? "" : `<tspan class="axis-t" dx="10">${esc(lo)} ${pct(x.lo.rate)} · ${esc(hi)} ${pct(x.hi.rate)}</tspan>`}</text>`;
   });
-  s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 4}" y2="${H - 20}"/>`;
-  return `<div class="key"><span><span class="sw" style="background:var(--bar)"></span>Gap in top-rating rate</span><span><span class="sw" style="background:var(--st-bad)"></span>Above ${Math.round(fn.thr * 100)} pts</span></div>
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Gap in AI top-rating rate between groups, by function">${s}</svg>
+  s += `<text x="${LAB + pw + 18}" y="${top - 2}" class="axis-t">Gap</text>`;
+  return `<div class="key"><span><span class="sw dotk"></span>Lowest-rated group</span><span><span class="sw dotk hi"></span>Highest-rated group</span><span><span class="sw" style="background:var(--st-bad)"></span>Gap above ${Math.round(fn.thr * 100)} pts</span></div>
+    <svg viewBox="0 0 ${W} ${H + 18}" role="img" aria-label="AI top-rating rate of the lowest- and highest-rated group in each function">${s}</svg>
     ${fn.few.length ? `<p class="hint">Not shown, too few people to compare: ${esc(joinAnd(fn.few))}.</p>` : ""}`;
 }
 
 function chartScores(r, W) {
   const d = state.data, g = visible(r), LAB = 150, PADR = 60;
   if (!d.has_scores) return `<h3>AI recommendation vs reference rating</h3><div class="note-box">Needs both an AI recommendation score and a reference score.</div>`;
-  const bh = 14, gap = 3, rowH = 2 * bh + gap + 22, top = 8, H = top + g.length * rowH + 24, pw = W - LAB - PADR, sx = (v) => LAB + ((v || 0) / 100) * pw;
+  const bh = 14, gap = 3, rowH = 2 * bh + gap + 22, top = 8, H = top + g.length * rowH + 24, pw = W - LAB - PADR - 120, sx = (v) => LAB + ((v || 0) / 100) * pw;
   let s = ticks(1).map((t) => `<line class="grid" x1="${sx(t * 100)}" x2="${sx(t * 100)}" y1="${top - 4}" y2="${H - 22}"/><text x="${sx(t * 100)}" y="${H - 6}" text-anchor="middle">${Math.round(t * 100)}</text>`).join("");
   g.forEach((x, i) => {
     const y0 = top + i * rowH + 4, y1 = y0 + bh + gap;
     const tip = esc(`<b>${x.group}</b><br>Average AI recommendation ${x.ai_avg.toFixed(1)}<br>Average reference rating ${x.mgmt_avg.toFixed(1)}<br>Difference ${pts(x.score_gap)}`);
     s += rowLabel(x, y0 + bh - 2, LAB);
     s += `<rect class="hit" x="${LAB}" y="${y0 - 4}" width="${pw + PADR}" height="${rowH - 10}" data-tip="${tip}"/>`;
-    s += `<path d="${barPath(LAB, y0, sx(x.ai_avg) - LAB, bh)}" style="fill:var(--bar)" data-tip="${tip}"/><text x="${sx(x.ai_avg) + 6}" y="${y0 + bh / 2}" dominant-baseline="middle" class="ink">${x.ai_avg.toFixed(1)}</text>`;
+    const diff = x.ai_avg - x.mgmt_avg;
+    s += `<path d="${barPath(LAB, y0, sx(x.ai_avg) - LAB, bh)}" style="fill:var(--bar)" data-tip="${tip}"/><text x="${sx(x.ai_avg) + 6}" y="${y0 + bh / 2}" dominant-baseline="middle"><tspan class="ink val">${x.ai_avg.toFixed(1)}</tspan>${Math.abs(diff) >= 0.5 ? `<tspan class="${diff <= -2 ? "ink small-b" : "axis-t"}" dx="8">${diff > 0 ? "+" : "−"}${Math.abs(diff).toFixed(1)} vs reference</tspan>` : ""}</text>`;
     s += `<path d="${barPath(LAB, y1, sx(x.mgmt_avg) - LAB, bh)}" style="fill:var(--bar-ref)" data-tip="${tip}"/><text x="${sx(x.mgmt_avg) + 6}" y="${y1 + bh / 2}" dominant-baseline="middle">${x.mgmt_avg.toFixed(1)}</text>`;
   });
   s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 4}" y2="${H - 22}"/>`;
@@ -587,25 +617,29 @@ function chartScores(r, W) {
 }
 
 function chartMix(r, W) {
-  const d = state.data, g = visible(r), LAB = 118;
+  const d = state.data, g = visible(r), LAB = 170;
   if (!d.has_bands) return `<h3>Rating distribution</h3><div class="note-box">Needs AI recommendation and reference rating bands to compare.</div>`;
-  const bands = d.options.bands, bh = 11, gap = 3, rowH = 2 * bh + gap + 20, top = 4, H = top + g.length * rowH + 4, pw = W - LAB - 70;
+  const bands = d.options.bands, bh = 20, gap = 4, rowH = 2 * bh + gap + 22, top = 4, H = top + g.length * rowH, pw = W - LAB - 8;
+  const DARK = new Set([0, 1]);   // the two darkest bands get light text
   let s = "";
   g.forEach((x, i) => {
     const y0 = top + i * rowH + 4;
-    s += rowLabel(x, y0 + bh - 4, LAB);
+    s += `<text x="12" y="${y0 + bh + gap / 2}" dominant-baseline="middle" class="ink lbl">${esc(gname(x))}${x.status === "small" ? " *" : ""}</text>`;
     [["Reference", y0, "Reference"], ["AI", y0 + bh + gap, "AI"]].forEach(([src, y, name]) => {
       const shares = (r.distribution[x.group] || {})[src] || {};
       let cx = LAB;
-      s += `<text x="${LAB + pw + 8}" y="${y + bh / 2}" dominant-baseline="middle">${name}</text>`;
-      bands.forEach((b) => {
+      s += `<text x="${LAB - 10}" y="${y + bh / 2}" text-anchor="end" dominant-baseline="middle" class="axis-t">${name}</text>`;
+      bands.forEach((b, bi) => {
         const v = shares[b] || 0, w = v * pw;
-        if (w > 0.5) s += `<rect x="${cx}" y="${y}" width="${Math.max(0, w - 2)}" height="${bh}" rx="2" style="fill:var(${BAND_VARS[b]})" data-tip="${esc(`<b>${x.group}, ${name}</b><br>${b}: ${pct(v, 1)}`)}"/>`;
+        if (w > 0.5) {
+          s += `<rect x="${cx}" y="${y}" width="${Math.max(0, w - 2)}" height="${bh}" rx="3" style="fill:var(${BAND_VARS[b]})" data-tip="${esc(`<b>${x.group}, ${name}</b><br>${b}: ${pct(v, 1)}`)}"/>`;
+          if (w > 38) s += `<text x="${cx + (w - 2) / 2}" y="${y + bh / 2}" text-anchor="middle" dominant-baseline="middle" class="${DARK.has(bi) ? "seg-t light" : "seg-t"}">${pct(v)}</text>`;
+        }
         cx += w;
       });
     });
   });
-  return `<h3 class="sub-h">Rating bands</h3><p class="sub">Share of each group in each rating band, reference rating first, then the AI.</p>
+  return `<h3 class="sub-h">Rating bands</h3><p class="sub">Share of each group in each rating band: the reference rating, then the AI.</p>
     ${key(bands.map((b) => [BAND_VARS[b], BAND_SHORT[b]]))}
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Rating band mix by group">${s}</svg>`;
 }
