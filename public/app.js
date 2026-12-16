@@ -179,8 +179,9 @@ function renderAll() {
   renderContext();
   renderSettings();
   renderChips();
-  if (state.draft && !state.draft.error && state.draft.sig !== sig()) state.draft.stale = true;
+  if (state.draft && !state.draft.error) state.draft.stale = state.draft.sig !== sig();
   renderDraft();
+  renderSaved();
   route();
 }
 function questions() {
@@ -712,7 +713,13 @@ function tableDim(r) {
 }
 
 /* ------------------------------------------------------------------ report */
-function sig() { return state.data ? JSON.stringify(state.data.payload) : ""; }
+/* A short fingerprint of the audit figures, so a report can tell whether it still matches what is on screen. */
+function sig() {
+  const t = state.data ? JSON.stringify(state.data.payload) : "";
+  let h = 2166136261;
+  for (let i = 0; i < t.length; i++) { h ^= t.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36) + t.length.toString(36);
+}
 function modelName(id) { const m = state.models && state.models.models.find((x) => x.id === id); return m ? m.name.replace(/\s*\(free\)/i, "") : id; }
 function fmtDate(iso) { const t = new Date(iso + "T00:00:00"); return isNaN(t) ? iso : t.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }); }
 function rulesHtml() {
@@ -742,8 +749,10 @@ async function draftReport() {
   tick(); const timer = setInterval(tick, 1000);
   try {
     const res = await api("report", { payload: state.data.payload, model: state.model });
-    state.draft = { ...res, sig: sig(), at: new Date() };
-    toast("Report ready");
+    state.draft = { ...res, sig: sig(), at: new Date(), id: `r${Date.now().toString(36)}`,
+      dataset: state.name || "Sample dataset", setup: setupLine() };
+    const kept = saveReport(state.draft);
+    toast(kept ? "Report ready and saved in this browser" : "Report ready (could not save it in this browser)");
   } catch (e) {
     state.draft = { error: e.message };
   } finally {
@@ -767,8 +776,10 @@ function renderDraft() {
     $("#draft-retry").onclick = draftReport;
     return;
   }
-  const used = dr.model !== dr.requested_model ? ` (${esc(modelName(dr.requested_model))} was busy)` : "";
-  el.innerHTML = `${dr.stale ? `<div class="alert warn">The audit settings changed after this report was written. Generate it again to match the current figures.</div>` : ""}
+  const used = dr.requested_model && dr.model !== dr.requested_model ? ` (${esc(modelName(dr.requested_model))} was busy)` : "";
+  const when = dr.at ? dr.at.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+  el.innerHTML = `${dr.opened ? `<div class="alert info saved-open"><span>Saved report from <b>${esc(when)}</b>${dr.dataset ? `, ${esc(dr.dataset)}` : ""}${dr.setup ? ` · ${esc(dr.setup)}` : ""}.</span><button type="button" class="link-btn" id="close-saved">Close</button></div>` : ""}
+    ${dr.stale ? `<div class="alert warn">${dr.opened ? "This saved report was written from different figures or settings than the ones on screen now. Its numbers describe that earlier audit." : "The audit settings changed after this report was written. Generate it again to match the current figures."}</div>` : ""}
     ${guardPanel(dr.guardrails)}
     <div class="report"><div class="report-bar"><span class="meta">${SPARK}Written by ${esc(modelName(dr.model))}${used}.</span>
       <div class="row"><button type="button" class="btn sm ghost" id="copy-draft">Copy</button><button type="button" class="btn sm" id="dl-draft">Download</button></div></div>
@@ -779,9 +790,81 @@ function renderDraft() {
       <div class="report-body doc">${md(stripSources(dr.text), dr.sources)}</div>${sourcesPanel(dr)}</div>`;
   $("#dl-draft").onclick = () => { download("bias_audit_report.md", draftExport(dr), "text/markdown"); toast(dr.reviewer ? "Report downloaded" : "Draft downloaded, marked not reviewed"); };
   const rf = $("#review-form");
-  if (rf) rf.onsubmit = (e) => { e.preventDefault(); const n = $("#reviewer").value.trim(); if (!n) { $("#reviewer").focus(); return; } dr.reviewer = n; dr.reviewedAt = new Date(); renderDraft(); toast("Marked as reviewed"); };
-  const un = $("#unreview"); if (un) un.onclick = () => { dr.reviewer = null; renderDraft(); };
+  if (rf) rf.onsubmit = (e) => { e.preventDefault(); const n = $("#reviewer").value.trim(); if (!n) { $("#reviewer").focus(); return; } dr.reviewer = n; dr.reviewedAt = new Date(); saveReport(dr); renderDraft(); toast("Marked as reviewed"); };
+  const un = $("#unreview"); if (un) un.onclick = () => { dr.reviewer = null; dr.reviewedAt = null; saveReport(dr); renderDraft(); };
   $("#copy-draft").onclick = async () => { try { await navigator.clipboard.writeText(dr.text); toast("Report copied"); } catch { toast("Copy failed"); } };
+  const cs = $("#close-saved"); if (cs) cs.onclick = () => { state.draft = null; renderDraft(); renderSaved(); };
+}
+
+/* ---- Saved reports: kept in this browser only (localStorage), newest first, up to MAX_SAVED. */
+const SAVED_KEY = "fa.savedReports.v1", MAX_SAVED = 25;
+function setupLine() {
+  const d = state.data; if (!d) return "";
+  const st = d.settings;
+  return [st.dept && st.dept !== "All" ? st.dept : "All functions", `fairness line ${Math.round(st.thr * 100)}%`,
+    (d.ref_sources || {})[st.ref_source] ? `vs ${(d.ref_sources[st.ref_source]).toLowerCase()}` : ""].filter(Boolean).join(" · ");
+}
+function loadSaved() {
+  try { const a = JSON.parse(localStorage.getItem(SAVED_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch { return []; }
+}
+function storeSaved(list) {
+  try { localStorage.setItem(SAVED_KEY, JSON.stringify(list)); return true; } catch { return false; }
+}
+function saveReport(dr) {
+  if (!dr || dr.error || !dr.text) return false;
+  const rec = { id: dr.id, at: dr.at.toISOString(), dataset: dr.dataset, setup: dr.setup, sig: dr.sig, text: dr.text, model: dr.model,
+    requested_model: dr.requested_model, guardrails: dr.guardrails, sources: dr.sources, cited: dr.cited, unknown_citations: dr.unknown_citations,
+    unverified: dr.unverified, reviewer: dr.reviewer || null, reviewedAt: dr.reviewedAt ? dr.reviewedAt.toISOString() : null };
+  let list = loadSaved().filter((x) => x.id !== rec.id);
+  list.unshift(rec);
+  list.sort((a, b) => (a.at < b.at ? 1 : -1));
+  list = list.slice(0, MAX_SAVED);
+  while (list.length && !storeSaved(list)) list.pop();   // browser storage full: drop the oldest until it fits
+  renderSaved();
+  return list.some((x) => x.id === rec.id);
+}
+function openSaved(id) {
+  const rec = loadSaved().find((x) => x.id === id);
+  if (!rec) return;
+  state.draft = { ...rec, at: new Date(rec.at), reviewedAt: rec.reviewedAt ? new Date(rec.reviewedAt) : null, opened: true };
+  state.draft.stale = rec.sig !== sig();
+  renderDraft(); renderSaved();
+  $("#draft-out").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function renderSaved() {
+  const el = $("#saved-reports"); if (!el) return;
+  const list = loadSaved(), cur = state.draft && state.draft.id;
+  $("#saved-count").textContent = list.length ? `${list.length}` : "";
+  if (!state.draft && !state.busy && list.length) $("#saved-card").open = true;   // nothing on screen: show past reports
+  if (!list.length) { el.innerHTML = `<p class="muted small">Reports you generate are saved here automatically, in this browser only.</p>`; return; }
+  el.innerHTML = `<p class="muted small">Saved in this browser only: not shared with your team, and removed if you clear this site's data. Up to ${MAX_SAVED} are kept.</p>
+    <ul class="saved-list">${list.map((x) => {
+      const t = new Date(x.at), g = x.guardrails, bad = g ? g.checks.filter((c) => !["pass", "fixed"].includes(c.status)).length : 0;
+      return `<li class="${x.id === cur ? "current" : ""}">
+        <div class="sv-main"><b>${esc(t.toLocaleString(undefined, { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }))}</b>
+          <span class="muted">${esc(x.dataset || "")}${x.setup ? ` · ${esc(x.setup)}` : ""}</span>
+          <span class="sv-meta">${esc(modelName(x.model))} · ${x.reviewer ? `<span class="badge ok"><span class="dot ok"></span>Reviewed by ${esc(x.reviewer)}</span>` : `<span class="badge warn"><span class="dot warn"></span>Not reviewed</span>`}
+          ${g ? `· <span class="${bad ? "t-bad" : ""}">${bad ? `${bad} check${bad > 1 ? "s" : ""} flagged` : `all ${g.total} checks passed`}</span>` : ""}${x.sig === sig() ? ` · <span class="sv-match">matches the current audit</span>` : ""}</span></div>
+        <div class="row"><button type="button" class="btn sm ghost" data-open="${x.id}">${x.id === cur ? "Showing" : "Open"}</button>
+          <button type="button" class="btn sm ghost" data-dl="${x.id}" aria-label="Download">Download</button>
+          <button type="button" class="btn sm ghost danger" data-del="${x.id}">Delete</button></div></li>`; }).join("")}</ul>`;
+}
+function bindSaved() {
+  $("#saved-reports").addEventListener("click", (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    if (b.dataset.open) openSaved(b.dataset.open);
+    if (b.dataset.dl) {
+      const rec = loadSaved().find((x) => x.id === b.dataset.dl); if (!rec) return;
+      const dr = { ...rec, at: new Date(rec.at), reviewedAt: rec.reviewedAt ? new Date(rec.reviewedAt) : null };
+      download(`bias_audit_report_${localDay(new Date(rec.at))}.md`, draftExport(dr), "text/markdown"); toast("Report downloaded");
+    }
+    if (b.dataset.del) {
+      if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "Confirm delete"; setTimeout(() => { if (b.isConnected) { b.dataset.armed = ""; b.textContent = "Delete"; } }, 4000); return; }
+      storeSaved(loadSaved().filter((x) => x.id !== b.dataset.del));
+      if (state.draft && state.draft.id === b.dataset.del && state.draft.opened) { state.draft = null; renderDraft(); }
+      renderSaved(); toast("Report deleted");
+    }
+  });
 }
 
 /* ---- AI guardrails: what was checked before and after the model answered */
@@ -804,9 +887,10 @@ function guardMini(g) {
   const bad = g.checks.filter((c) => !["pass", "fixed"].includes(c.status));
   return `<details class="gmini ${bad.length ? "warn" : ""}"><summary>${bad.length ? `! ${bad.length} check${bad.length > 1 ? "s" : ""} flagged` : `✓ ${g.total} guardrail checks passed`}</summary>${guardList(g)}</details>`;
 }
+const localDay = (t) => `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`;
 function draftExport(dr) {
-  const g = dr.guardrails, day = dr.at.toISOString().slice(0, 10);
-  const head = dr.reviewer ? `> Reviewed by ${dr.reviewer} on ${dr.reviewedAt.toISOString().slice(0, 10)}.`
+  const g = dr.guardrails, day = localDay(dr.at);
+  const head = dr.reviewer ? `> Reviewed by ${dr.reviewer} on ${localDay(dr.reviewedAt)}.`
     : "> **DRAFT, NOT REVIEWED.** Do not share until an HR reviewer has checked it.";
   const checks = g ? g.checks.map((c) => `- ${G_WORD[c.status] || c.status}: ${c.name}${c.detail ? ` (${c.detail})` : ""}`).join("\n") : "";
   return `${head}\n\n${dr.text}\n\n---\n*Generated by ${dr.model}${/^claude-/.test(dr.model || "") ? " via the Claude API" : " via OpenRouter"} from the audit figures on ${day}.*\n\n**Guardrail checks (${g ? g.passed : "?"} of ${g ? g.total : "?"} passed${g && g.retried ? "; model asked to rewrite once" : ""}):**\n${checks}\n`;
@@ -1125,6 +1209,7 @@ function bind() {
   $("#dept-select").addEventListener("change", (e) => { state.dept = e.target.value; scheduleRun(); });
   $("#thr-edit").addEventListener("click", () => { openSettings(); setTimeout(() => $("#thr-set").scrollIntoView({ block: "center" }), 50); });
   $("#dc-download").addEventListener("click", downloadAudited);
+  bindSaved();
   $("#view-groups").addEventListener("click", (e) => {
     const el = e.target.closest(".chart g.pick, .chart circle[data-g]");
     if (!el) return;

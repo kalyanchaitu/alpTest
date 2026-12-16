@@ -967,3 +967,16 @@ table.data.dimsum td.go { color: var(--accent); font-size: 13px; text-align: rig
   .anim .chart *, #dim-summary .mb-bar { animation: none !important; }
   .chart svg g.row, .chart circle[data-g] { transition: none; }
 }
+
+/* ---------------- saved reports (Dec 2026) ---------------- */
+.alert.info { background: var(--sunken); border-color: var(--border); display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 12px; }
+#saved-card { margin: 0 0 16px; }
+.saved-list { list-style: none; margin: 10px 0 0; padding: 0; }
+.saved-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; padding: 12px 0; border-top: 1px solid var(--border); }
+.saved-list li.current .sv-main b::after { content: "  · open"; font-weight: 500; color: var(--ink-3); }
+.sv-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.sv-main b { font-size: 14px; }
+.sv-meta { font-size: 12.5px; color: var(--ink-2); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; }
+.sv-match { color: var(--ink); font-weight: 600; }
+.btn.danger { color: var(--st-bad); }
+.btn.danger[data-armed="1"] { background: var(--bad-bg); border-color: var(--bad-line); }
