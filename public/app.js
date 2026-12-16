@@ -49,6 +49,7 @@ async function run() {
     const data = await api("audit", { csv: state.csv, name: state.name, dims: state.dims, top: state.top, thr: state.thr, parity_thr: state.parity, eo_thr: state.eo, min_n: state.minN, dept: state.dept, ref_source: state.ref, checks: state.checks });
     if (seq !== runSeq) return false;
     state.data = data; state.dims = data.settings.dims; state.loaded = true;
+    state.animate = true;   // new figures: grow the charts in again
     if (state.activeDim >= data.dims.length) state.activeDim = 0;
     showError("");
     renderAll();
@@ -84,7 +85,7 @@ function route() {
   const show = state.loaded ? state.view : "empty";
   ["empty", ...Object.keys(TITLES)].forEach((v) => { $(`#view-${v}`).hidden = v !== show; });
   $("#ctl-bar").hidden = !(state.loaded && ANALYSIS.has(show));
-  if (state.loaded && show === "groups") requestAnimationFrame(renderGroups);       // size charts to the visible page
+  if (state.loaded && show === "groups") { state.animate = true; requestAnimationFrame(renderGroups); }       // size charts to the visible page
   const cur = show === "groups" ? `dim-${state.activeDim}` : show;
   $$(".side .nav-item[data-view]").forEach((a) => { const on = state.loaded && a.dataset.view === cur; a.classList.toggle("active", on); a.classList.toggle("disabled", !state.loaded); a.setAttribute("aria-current", on ? "page" : "false"); });
   $("#nav-dims-label").hidden = !state.loaded;
@@ -372,6 +373,10 @@ function chartW(sel) { const el = $(sel); const w = el && el.clientWidth ? el.cl
 function renderGroups() {
   const d = state.data, r = d.dims[state.activeDim];
   if (!r) return;
+  const view = $("#view-groups");
+  view.classList.toggle("anim", !!state.animate && !view.hidden);   // grow the charts in when a page opens or the data changes
+  if (!view.hidden) state.animate = false;
+  if (state.pin && !r.groups.some((g) => g.group === state.pin)) state.pin = null;
   const flagged = r.groups.filter((g) => g.status === "bad"), chance = flagged.filter((g) => !g.significant);
   $("#readout").innerHTML = flagged.length
     ? `${esc(joinAnd(flagged.map((g) => who(r.dim, g.group))))} fall short of the dashed fairness line (${Math.round(d.settings.thr * 100)}% of the best-treated group's rate).${chance.length ? ` For ${esc(joinAnd(chance.map((g) => gname(g))))} the gap could be chance.` : ""}`
@@ -391,6 +396,40 @@ function renderGroups() {
   const wMore = Math.max(380, chartW("#dim-chart"));
   $("#p-mix").innerHTML = d.has_bands ? `<div class="chart">${chartMix(r, wMore)}</div>` : "";
   $("#p-scores").innerHTML = d.has_scores ? `<div class="chart">${chartScores(r, wMore)}</div>` : "";
+  applyPin();
+  bindLiveThr(r);
+}
+
+/* Click a group in any chart to keep it highlighted across the page; click again (or the chip) to clear. */
+function applyPin() {
+  const view = $("#view-groups"), pin = state.pin;
+  view.classList.toggle("pinned", !!pin);
+  $$("[data-g]", view).forEach((el) => el.classList.toggle("on", !!pin && el.dataset.g === pin));
+  let chip = $("#pin-chip");
+  if (!chip) { chip = document.createElement("button"); chip.id = "pin-chip"; chip.type = "button"; chip.className = "pin-chip"; $("#check-strip").after(chip);
+    chip.addEventListener("click", () => { state.pin = null; applyPin(); }); }
+  chip.hidden = !pin;
+  if (pin) chip.innerHTML = `Highlighting <b>${esc(gname(pin))}</b> in every chart <span aria-hidden="true">✕</span>`;
+}
+
+/* The slider above chart 1 moves the fairness line and recolours the bars while you drag; letting go re-runs the audit. */
+function bindLiveThr(r) {
+  const inp = $("#live-thr"), svg = $("#dim-chart .rates-svg");
+  if (!inp || !svg) return;
+  const LAB = +svg.dataset.lab, pw = +svg.dataset.pw, max = +svg.dataset.max, ref = +svg.dataset.ref;
+  inp.addEventListener("input", () => {
+    const v = +inp.value, line = ref * v, x = LAB + Math.min(1, line / max) * pw;
+    $("#live-thr-out").textContent = `${Math.round(v * 100)}%`;
+    $$(".fl-line", svg).forEach((l) => { l.setAttribute("x1", x); l.setAttribute("x2", x); });
+    const lab = $(".fl-label", svg); lab.setAttribute("x", x); lab.textContent = `Fairness line ${pct(line)}`;
+    $(".fl-zone", svg).setAttribute("width", Math.max(0, x - LAB));
+    $$(".bar-ai", svg).forEach((b) => { b.style.fill = b.dataset.small === "1" ? "var(--bar-small)" : +b.dataset.rate < line ? "var(--st-bad)" : "var(--bar)"; });
+  });
+  inp.addEventListener("change", () => {
+    state.thr = +inp.value; state.animate = true;
+    $("#thr").value = state.thr; $("#thr-out").textContent = state.thr.toFixed(2);
+    scheduleRun(0);
+  });
 }
 
 /* Data check: what was loaded, what was left out and why, group sizes, missing values, a preview. */
@@ -498,30 +537,36 @@ function chartRates(r, W) {
   const max = niceTop(Math.max(line, ...g.map((x) => x.selection_rate), ...(truth ? g.map((x) => x.mgmt_rate || 0) : [0])));
   const bh = 22, rowH = truth ? bh + 34 : bh + 24, top = 34;
   const H = top + g.length * rowH, pw = W - LAB - PADR, sx = (v) => LAB + (v / max) * pw, yEnd = H - 8;
-  let s = `<rect x="${LAB}" y="${top - 12}" width="${sx(line) - LAB}" height="${yEnd - top + 12}" class="zone"/>`;
+  let s = `<rect x="${LAB}" y="${top - 12}" width="${sx(line) - LAB}" height="${yEnd - top + 12}" class="zone fl-zone"/>`;
   s += gridX(niceTicks(max), sx, top - 12, yEnd, (t) => `${Math.round(t * 100)}%`);
   g.forEach((x, i) => {
     const y0 = top + i * rowH, tip = esc(tipGroup(r, x)), xe = sx(x.selection_rate);
+    s += `<g class="row pick" data-row="${esc(x.group)}" data-g="${esc(x.group)}" style="--i:${i}">`;
     s += `<rect class="hit" x="0" y="${y0 - 6}" width="${W}" height="${rowH - 4}" data-tip="${tip}"/>`;
     s += `<text x="${LAB - 14}" y="${y0 + bh / 2 - 7}" text-anchor="end" dominant-baseline="middle" class="ink lbl">${esc(gname(x))}${x.status === "small" ? " *" : ""}</text>
           <text x="${LAB - 14}" y="${y0 + bh / 2 + 10}" text-anchor="end" dominant-baseline="middle" class="axis-t">${x.n} people</text>`;
-    s += `<path d="${barPath(LAB, y0, xe - LAB, bh, 5)}" style="fill:${STATUS_FILL[x.status] || STATUS_FILL.ok}" data-tip="${tip}"/>`;
+    s += `<path d="${barPath(LAB, y0, xe - LAB, bh, 5)}" class="grow bar-ai" data-rate="${x.selection_rate}" data-small="${x.status === "small" ? 1 : 0}" style="fill:${STATUS_FILL[x.status] || STATUS_FILL.ok}" data-tip="${tip}"/>`;
     const xt0 = truth && x.mgmt_rate != null ? sx(x.mgmt_rate) : null;
     const tickHits = xt0 != null && xt0 > xe - 52 && xt0 < xe + 4;   // the tick would cut through a label inside the bar end
     s += xe - LAB > 56 && !tickHits
-      ? `<text x="${xe - 9}" y="${y0 + bh / 2}" text-anchor="end" dominant-baseline="middle" class="in-bar val">${pct(x.selection_rate)}</text>`
-      : `<text x="${Math.max(xe, xt0 || 0) + 9}" y="${y0 + bh / 2}" dominant-baseline="middle" class="ink val">${pct(x.selection_rate)}</text>`;
+      ? `<text x="${xe - 9}" y="${y0 + bh / 2}" text-anchor="end" dominant-baseline="middle" class="in-bar val fade">${pct(x.selection_rate)}</text>`
+      : `<text x="${Math.max(xe, xt0 || 0) + 9}" y="${y0 + bh / 2}" dominant-baseline="middle" class="ink val fade">${pct(x.selection_rate)}</text>`;
     if (truth && x.mgmt_rate != null) {
       const xt = sx(x.mgmt_rate);
-      s += `<rect x="${xt - 1.5}" y="${y0 - 4}" width="3" height="${bh + 8}" rx="1.5" class="ref-tick" data-tip="${tip}"/>`;
-      s += `<text x="${xt}" y="${y0 + bh + 15}" text-anchor="middle" class="axis-t">${pct(x.mgmt_rate)}</text>`;
+      s += `<rect x="${xt - 1.5}" y="${y0 - 4}" width="3" height="${bh + 8}" rx="1.5" class="ref-tick pop" data-tip="${tip}"/>`;
+      s += `<text x="${xt}" y="${y0 + bh + 15}" text-anchor="middle" class="axis-t fade">${pct(x.mgmt_rate)}</text>`;
     }
+    s += `</g>`;
   });
   s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 12}" y2="${yEnd}"/>`;
-  s += `<line class="ref" x1="${sx(line)}" x2="${sx(line)}" y1="${top - 16}" y2="${yEnd}"/>
-        <text x="${sx(line)}" y="${top - 22}" text-anchor="middle" class="ink small-b">Fairness line ${pct(line)}</text>`;
-  return `<div class="key">${KEY_AI}${truth ? KEY_TICK() : ""}${KEY_ZONE}</div>
-    <svg viewBox="0 0 ${W} ${H + 18}" role="img" aria-label="Share of each group the AI recommends for a top rating${truth ? ", with the reference rating marked" : ""}">${s}</svg>`;
+  s += `<line class="ref fl-line" x1="${sx(line)}" x2="${sx(line)}" y1="${top - 16}" y2="${yEnd}"/>
+        <text x="${sx(line)}" y="${top - 22}" text-anchor="middle" class="ink small-b fl-label">Fairness line ${pct(line)}</text>`;
+  const thrPct = Math.round(d.settings.thr * 100);
+  return `<div class="chart-top"><div class="key">${KEY_AI}${truth ? KEY_TICK() : ""}${KEY_ZONE}<span class="key-hint">Click a group to highlight it in every chart</span></div>
+      <label class="live-thr" title="Drag to move the fairness line. The audit re-runs when you let go.">Fairness line at
+        <input type="range" id="live-thr" min="0.6" max="0.95" step="0.01" value="${d.settings.thr}" aria-label="Fairness line, as a share of the best-treated group's rate">
+        <output id="live-thr-out">${thrPct}%</output> of ${esc(gname(ref))}</label></div>
+    <svg viewBox="0 0 ${W} ${H + 18}" class="rates-svg" data-lab="${LAB}" data-pw="${pw}" data-max="${max}" data-ref="${ref.selection_rate}" role="img" aria-label="Share of each group the AI recommends for a top rating${truth ? ", with the reference rating marked" : ""}">${s}</svg>`;
 }
 
 /* Question 2: of the strong performers (per the reference rating), the share the AI also recommends.
@@ -538,15 +583,16 @@ function chartTpr(r, W) {
     anyBad = anyBad || bad;
     const strong = x.tp != null ? x.tp + x.fn : null;
     const tip = esc(`<b>${gname(x)}</b><br>${strong != null ? `${x.tp} of ${strong} strong performers` : pct(x.tpr, 1) + " of strong performers"} recommended for a top rating<br>Others recommended anyway: ${x.fp != null ? `${x.fp} of ${x.fp + x.tn}` : pct(x.fpr, 1)}`);
+    s += `<g class="row pick" data-row="${esc(x.group)}" data-g="${esc(x.group)}" style="--i:${i}">`;
     s += `<rect class="hit" x="0" y="${y0 - 6}" width="${W}" height="${rowH - 4}" data-tip="${tip}"/>`;
     s += `<text x="${LAB - 14}" y="${y0 + bh / 2}" text-anchor="end" dominant-baseline="middle" class="ink lbl">${esc(gname(x))}${x.status === "small" ? " *" : ""}</text>`;
-    if (short > 0.005) s += `<path d="${barPath(xe - 6, y0, sx(best) - xe + 6, bh, 5)}" class="${bad ? "gap-bad" : "gap-ok"}" data-tip="${tip}"/>`;
-    s += `<path d="${barPath(LAB, y0, xe - LAB, bh, 5)}" style="fill:${bad ? "var(--st-bad)" : "var(--bar)"}" data-tip="${tip}"/>`;
+    if (short > 0.005) s += `<path d="${barPath(xe - 6, y0, sx(best) - xe + 6, bh, 5)}" class="${bad ? "gap-bad" : "gap-ok"} grow-late" data-tip="${tip}"/>`;
+    s += `<path d="${barPath(LAB, y0, xe - LAB, bh, 5)}" class="grow" style="fill:${bad ? "var(--st-bad)" : "var(--bar)"}" data-tip="${tip}"/>`;
     const xl = sx(best) + 10;
-    s += `<text x="${xl}" y="${y0 + bh / 2}" dominant-baseline="middle"><tspan class="ink val">${pct(x.tpr)}</tspan>${narrow
+    s += `<text x="${xl}" y="${y0 + bh / 2}" dominant-baseline="middle" class="fade"><tspan class="ink val">${pct(x.tpr)}</tspan>${narrow
       ? (short > 0.005 ? `<tspan class="${bad ? "ink small-b" : "axis-t"}" dx="8">−${Math.round(short * 100)} pts</tspan>` : "")
       : `${strong != null ? `<tspan class="axis-t" dx="5">of ${strong}</tspan>` : ""}${short > 0.005
-      ? `<tspan class="${bad ? "ink small-b" : "axis-t"}" dx="10">${Math.round(short * 100)} pts below ${esc(gname(bestG))}</tspan>` : `<tspan class="axis-t" dx="10">highest</tspan>`}`}</text>`;
+      ? `<tspan class="${bad ? "ink small-b" : "axis-t"}" dx="10">${Math.round(short * 100)} pts below ${esc(gname(bestG))}</tspan>` : `<tspan class="axis-t" dx="10">highest</tspan>`}`}</text></g>`;
   });
   s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 6}" y2="${yEnd}"/>`;
   return `<div class="key">${KEY_AI}<span><span class="sw gapk"></span>Shortfall against the highest group</span>${anyBad ? `<span><span class="sw" style="background:var(--st-bad)"></span>More than ${Math.round(thr * 100)} pts short</span>` : ""}</div>
@@ -582,13 +628,13 @@ function chartFunc(r, fn, W) {
     const y = top + i * rowH + rowH / 2 - 6, bad = x.gap > fn.thr, x1 = sx(x.lo.rate), x2 = sx(x.hi.rate);
     const lo = shortName(r.dim, x.lo.c), hi = shortName(r.dim, x.hi.c);
     const tip = esc(`<b>${x.fn}</b><br>${lo}: ${pct(x.lo.rate, 1)} of ${x.lo.n} given a top rating<br>${hi}: ${pct(x.hi.rate, 1)} of ${x.hi.n}<br>Gap ${(x.gap * 100).toFixed(1)} pts`);
-    s += `<rect class="hit" x="0" y="${y - rowH / 2 + 2}" width="${W}" height="${rowH - 4}" data-tip="${tip}"/>`;
+    s += `<g class="row" data-row="${esc(x.fn)}" style="--i:${i}"><rect class="hit" x="0" y="${y - rowH / 2 + 2}" width="${W}" height="${rowH - 4}" data-tip="${tip}"/>`;
     if (i % 2 === 0) s += `<rect x="${LAB}" y="${y - rowH / 2 + 2}" width="${pw}" height="${rowH - 4}" rx="4" class="band"/>`;
     s += `<text x="${LAB - 14}" y="${y}" text-anchor="end" dominant-baseline="middle" class="ink lbl">${esc(x.fn)}</text>`;
-    s += `<line x1="${x1}" x2="${x2}" y1="${y}" y2="${y}" class="${bad ? "db-bad" : "db-ok"}"/>`;
-    s += `<circle cx="${x2}" cy="${y}" r="6.5" class="dot-hi"/>`;
-    s += `<circle cx="${x1}" cy="${y}" r="6.5" style="fill:${bad ? "var(--st-bad)" : "var(--bar)"}" class="dot-lo"/>`;
-    s += `<text x="${LAB + pw + 18}" y="${y}" dominant-baseline="middle"><tspan class="${bad ? "ink small-b" : "ink"}">${(x.gap * 100).toFixed(1)} pts</tspan>${narrow ? "" : `<tspan class="axis-t" dx="10">${esc(lo)} ${pct(x.lo.rate)} · ${esc(hi)} ${pct(x.hi.rate)}</tspan>`}</text>`;
+    s += `<line x1="${x1}" x2="${Math.max(x2, x1 + 0.5)}" y1="${y}" y2="${y}" class="${bad ? "db-bad" : "db-ok"} grow-late"/>`;
+    s += `<circle cx="${x2}" cy="${y}" r="6.5" class="dot-hi pop-late" data-g="${esc(x.hi.c)}" data-tip="${tip}"/>`;
+    s += `<circle cx="${x1}" cy="${y}" r="6.5" style="fill:${bad ? "var(--st-bad)" : "var(--bar)"}" class="dot-lo pop" data-g="${esc(x.lo.c)}" data-tip="${tip}"/>`;
+    s += `<text x="${LAB + pw + 18}" y="${y}" dominant-baseline="middle" class="fade"><tspan class="${bad ? "ink small-b" : "ink"}">${(x.gap * 100).toFixed(1)} pts</tspan>${narrow ? "" : `<tspan class="axis-t" dx="10">${esc(lo)} ${pct(x.lo.rate)} · ${esc(hi)} ${pct(x.hi.rate)}</tspan>`}</text></g>`;
   });
   s += `<text x="${LAB + pw + 18}" y="${top - 2}" class="axis-t">Gap</text>`;
   return `<div class="key"><span><span class="sw dotk"></span>Lowest-rated group</span><span><span class="sw dotk hi"></span>Highest-rated group</span><span><span class="sw" style="background:var(--st-bad)"></span>Gap above ${Math.round(fn.thr * 100)} pts</span></div>
@@ -604,11 +650,11 @@ function chartScores(r, W) {
   g.forEach((x, i) => {
     const y0 = top + i * rowH + 4, y1 = y0 + bh + gap;
     const tip = esc(`<b>${x.group}</b><br>Average AI recommendation ${x.ai_avg.toFixed(1)}<br>Average reference rating ${x.mgmt_avg.toFixed(1)}<br>Difference ${pts(x.score_gap)}`);
-    s += rowLabel(x, y0 + bh - 2, LAB);
+    s += `<g class="row pick" data-row="${esc(x.group)}" data-g="${esc(x.group)}" style="--i:${i}">` + rowLabel(x, y0 + bh - 2, LAB);
     s += `<rect class="hit" x="${LAB}" y="${y0 - 4}" width="${pw + PADR}" height="${rowH - 10}" data-tip="${tip}"/>`;
     const diff = x.ai_avg - x.mgmt_avg;
-    s += `<path d="${barPath(LAB, y0, sx(x.ai_avg) - LAB, bh)}" style="fill:var(--bar)" data-tip="${tip}"/><text x="${sx(x.ai_avg) + 6}" y="${y0 + bh / 2}" dominant-baseline="middle"><tspan class="ink val">${x.ai_avg.toFixed(1)}</tspan>${Math.abs(diff) >= 0.5 ? `<tspan class="${diff <= -2 ? "ink small-b" : "axis-t"}" dx="8">${diff > 0 ? "+" : "−"}${Math.abs(diff).toFixed(1)} vs reference</tspan>` : ""}</text>`;
-    s += `<path d="${barPath(LAB, y1, sx(x.mgmt_avg) - LAB, bh)}" style="fill:var(--bar-ref)" data-tip="${tip}"/><text x="${sx(x.mgmt_avg) + 6}" y="${y1 + bh / 2}" dominant-baseline="middle">${x.mgmt_avg.toFixed(1)}</text>`;
+    s += `<path d="${barPath(LAB, y0, sx(x.ai_avg) - LAB, bh)}" class="grow" style="fill:var(--bar)" data-tip="${tip}"/><text x="${sx(x.ai_avg) + 6}" y="${y0 + bh / 2}" dominant-baseline="middle"><tspan class="ink val">${x.ai_avg.toFixed(1)}</tspan>${Math.abs(diff) >= 0.5 ? `<tspan class="${diff <= -2 ? "ink small-b" : "axis-t"}" dx="8">${diff > 0 ? "+" : "−"}${Math.abs(diff).toFixed(1)} vs reference</tspan>` : ""}</text>`;
+    s += `<path d="${barPath(LAB, y1, sx(x.mgmt_avg) - LAB, bh)}" class="grow" style="fill:var(--bar-ref)" data-tip="${tip}"/><text x="${sx(x.mgmt_avg) + 6}" y="${y1 + bh / 2}" dominant-baseline="middle">${x.mgmt_avg.toFixed(1)}</text></g>`;
   });
   s += `<line class="axis" x1="${LAB}" x2="${LAB}" y1="${top - 4}" y2="${H - 22}"/>`;
   return `<h3 class="sub-h">Average score out of 100</h3><p class="sub">A shorter dark bar than light bar means the AI scores the group lower than the reference rating does.</p>
@@ -624,6 +670,7 @@ function chartMix(r, W) {
   let s = "";
   g.forEach((x, i) => {
     const y0 = top + i * rowH + 4;
+    s += `<g class="row pick" data-row="${esc(x.group)}" data-g="${esc(x.group)}" style="--i:${i}">`;
     s += `<text x="12" y="${y0 + bh + gap / 2}" dominant-baseline="middle" class="ink lbl">${esc(gname(x))}${x.status === "small" ? " *" : ""}</text>`;
     [["Reference", y0, "Reference"], ["AI", y0 + bh + gap, "AI"]].forEach(([src, y, name]) => {
       const shares = (r.distribution[x.group] || {})[src] || {};
@@ -632,12 +679,13 @@ function chartMix(r, W) {
       bands.forEach((b, bi) => {
         const v = shares[b] || 0, w = v * pw;
         if (w > 0.5) {
-          s += `<rect x="${cx}" y="${y}" width="${Math.max(0, w - 2)}" height="${bh}" rx="3" style="fill:var(${BAND_VARS[b]})" data-tip="${esc(`<b>${x.group}, ${name}</b><br>${b}: ${pct(v, 1)}`)}"/>`;
-          if (w > 38) s += `<text x="${cx + (w - 2) / 2}" y="${y + bh / 2}" text-anchor="middle" dominant-baseline="middle" class="${DARK.has(bi) ? "seg-t light" : "seg-t"}">${pct(v)}</text>`;
+          s += `<rect x="${cx}" y="${y}" width="${Math.max(0, w - 2)}" height="${bh}" rx="3" class="grow" style="fill:var(${BAND_VARS[b]})" data-tip="${esc(`<b>${x.group}, ${name}</b><br>${b}: ${pct(v, 1)}`)}"/>`;
+          if (w > 38) s += `<text x="${cx + (w - 2) / 2}" y="${y + bh / 2}" text-anchor="middle" dominant-baseline="middle" class="${DARK.has(bi) ? "seg-t light" : "seg-t"} fade">${pct(v)}</text>`;
         }
         cx += w;
       });
     });
+    s += `</g>`;
   });
   return `<h3 class="sub-h">Rating bands</h3><p class="sub">Share of each group in each rating band: the reference rating, then the AI.</p>
     ${key(bands.map((b) => [BAND_VARS[b], BAND_SHORT[b]]))}
@@ -1077,6 +1125,12 @@ function bind() {
   $("#dept-select").addEventListener("change", (e) => { state.dept = e.target.value; scheduleRun(); });
   $("#thr-edit").addEventListener("click", () => { openSettings(); setTimeout(() => $("#thr-set").scrollIntoView({ block: "center" }), 50); });
   $("#dc-download").addEventListener("click", downloadAudited);
+  $("#view-groups").addEventListener("click", (e) => {
+    const el = e.target.closest(".chart g.pick, .chart circle[data-g]");
+    if (!el) return;
+    state.pin = state.pin === el.dataset.g ? null : el.dataset.g;
+    applyPin();
+  });
   let rz; window.addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(() => { if (state.loaded) renderGroups(); }, 200); });
   $("#model").addEventListener("change", (e) => { state.model = e.target.value; try { localStorage.setItem("model", state.model); } catch {} });
   $("#file").addEventListener("change", (e) => { const f = e.target.files[0]; e.target.value = ""; loadFile(f); });

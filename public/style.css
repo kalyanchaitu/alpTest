@@ -927,3 +927,43 @@ table.data.dimsum td.go { color: var(--accent); font-size: 13px; text-align: rig
 .key .sw.dotk.hi { background: var(--bg); border: 2.5px solid var(--bar); box-sizing: border-box; }
 :root[data-theme="dark"] .chart text.in-bar { fill: #10151c; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .chart text.in-bar { fill: #10151c; } }
+
+/* ---------------- interactive charts (Dec 2026) ---------------- */
+/* Grow in when a page opens or the data changes (the .anim class is set only then, not on resize). */
+@keyframes c-grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes c-pop { from { transform: scale(0); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes c-fade { from { opacity: 0; } to { opacity: 1; } }
+.anim .chart .grow, .anim .chart .grow-late { transform-box: fill-box; transform-origin: left center; animation: c-grow .7s cubic-bezier(.2, .75, .25, 1) both; animation-delay: calc(var(--i, 0) * 90ms); }
+.anim .chart .grow-late { animation-delay: calc(var(--i, 0) * 90ms + 420ms); }
+.anim .chart .pop, .anim .chart .pop-late { transform-box: fill-box; transform-origin: center; animation: c-pop .4s cubic-bezier(.3, 1.4, .5, 1) both; animation-delay: calc(var(--i, 0) * 90ms + 250ms); }
+.anim .chart .pop-late { animation-delay: calc(var(--i, 0) * 90ms + 800ms); }
+.anim .chart .fade { animation: c-fade .4s ease-out both; animation-delay: calc(var(--i, 0) * 90ms + 600ms); }
+.anim .chart .fl-line, .anim .chart .fl-label, .anim .chart .fl-zone { animation: c-fade .5s ease-out both; animation-delay: .2s; }
+#dim-summary .mb-bar { transform-origin: left center; animation: c-grow .8s cubic-bezier(.2, .75, .25, 1) both; }
+#dim-summary .mb-row:nth-child(3) .mb-bar { animation-delay: 80ms; } #dim-summary .mb-row:nth-child(4) .mb-bar { animation-delay: 160ms; } #dim-summary .mb-row:nth-child(5) .mb-bar { animation-delay: 240ms; }
+
+/* Hover a row to focus it; click a group to keep it highlighted in every chart on the page. */
+.chart svg g.row { transition: opacity .18s ease; }
+.chart svg:has(g.row:hover) g.row:not(:hover) { opacity: .32; }
+.chart svg g.pick { cursor: pointer; }
+.chart circle[data-g] { cursor: pointer; transition: opacity .18s ease; }
+#view-groups.pinned .chart svg g.pick:not(.on) { opacity: .28; }
+#view-groups.pinned .chart svg g.pick.on { opacity: 1; }
+#view-groups.pinned #p-func circle[data-g]:not(.on) { opacity: .22; }
+#view-groups.pinned #p-func circle.on { stroke: var(--ink); stroke-width: 2.5; }
+.pin-chip { align-self: flex-start; width: auto; max-width: max-content; display: inline-flex; align-items: center; gap: 8px; margin: -6px 0 16px; padding: 6px 12px; border-radius: 99px; border: 1px solid var(--border); background: var(--sunken); color: var(--ink-2); font: inherit; font-size: 13px; cursor: pointer; }
+.pin-chip b { color: var(--ink); }
+.pin-chip:hover { border-color: var(--border-strong); color: var(--ink); }
+
+/* Live fairness-line slider above chart 1 */
+.chart-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 20px; margin: 6px 0 4px; }
+.chart-top .key { margin: 0; }
+.live-thr { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-2); padding: 6px 12px; border: 1px solid var(--border); border-radius: 99px; background: var(--bg); }
+.live-thr input { width: 120px; accent-color: var(--ink-2); }
+.live-thr output { font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; min-width: 3ch; }
+.qcard .key-hint { color: var(--ink-3); }
+
+@media (prefers-reduced-motion: reduce) {
+  .anim .chart *, #dim-summary .mb-bar { animation: none !important; }
+  .chart svg g.row, .chart circle[data-g] { transition: none; }
+}
