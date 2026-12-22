@@ -69,19 +69,22 @@ Rules:
 - Groups marked as low sample must not be treated as conclusive. Where gap_vs_comparison_group is "Could be chance", say the
   gap may be chance and recommend gathering more data rather than corrective action.
 - A flag is a screening signal, not proof of discrimination: say "potential adverse impact" and recommend investigation.
-- If non_default_settings or data_quality lists anything, mention it in the summary.
+- If non_default_settings or data_quality lists anything, mention it in the summary; if they are empty, say nothing
+  about them.
 - Write for busy HR leaders: plain words, short sentences, one or two figures per point. Put metric names and
   p-values only in the Evidence lines. Every proposed action must answer an observation, and every observation
   must lead to at least one action or to the watch list.
 - This is not legal advice; say so once, in the Follow-up section.
-- Keep it under about 550 words, not counting Sources: each observation bullet is one or two sentences, and no
-  group or point appears in two sections.
+- Hard limits: about 550 words in total, not counting Sources; at most 3 observations; at most 5 proposed actions,
+  each Action cell under 30 words; at most 3 watch-list bullets, one sentence each. Each observation bullet is one or
+  two sentences. No group or point appears in two sections: a group that is an observation is never on the watch
+  list. Merge related actions rather than listing similar ones.
 
 Use exactly these sections:
 ## Summary
 (at most 3 sentences: the most important observation, how serious and how sure it is, and the most urgent action)
 ## Observations
-(one numbered observation per affected group or closely related set of groups, most serious first, at most 5.
+(one numbered observation per affected group or closely related set of groups, most serious first, at most 3.
 Groups marked Monitor or whose gap could be chance go to the watch list, not here, unless a rate-gap check
 is also above its threshold; then they are an observation and not on the watch list. Format each as:
 ### O1. <plain headline that says who is affected and how, e.g. "Women aged 45+ ... get far fewer top ratings">
@@ -95,7 +98,7 @@ is also above its threshold; then they are an observation and not on the watch l
   opportunity / false positive rate differences when above their threshold, copied from the data.)
 ## Proposed actions
 (a Markdown table with columns: # | Action | Addresses | Owner | By when | How we will know it worked.
-Number actions A1, A2 ... most urgent first, 4-7 actions. Addresses names the observations, e.g. "O1, O2".
+Number actions A1, A2 ... most urgent first, 3-5 actions. Addresses names the observations, e.g. "O1, O2".
 Make each action specific to where its gap comes from: the AI tool and its vendor for gaps added by the AI; how the
 named input is scored, and by whom, for gaps from the inputs. Owners are roles such as HR Business Partner, People
 Analytics, Line managers, AI vendor, Legal/Compliance. By when is e.g. "Before ratings are final", "Within 30 days".
