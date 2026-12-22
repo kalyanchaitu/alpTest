@@ -66,6 +66,11 @@ Rules:
   present mechanisms as things to check, not facts. Where rating_method is not provided, describe causes as
   hypotheses to investigate.
 - Do not recommend adjusting scores by demographic group; recommend fixing inputs, process and oversight.
+- Keep the process simple for managers and HR: fit actions into steps that already exist (the calibration meeting
+  before ratings are final, the relationship with the AI vendor, the next audit). Do not propose new approval
+  layers, sign-offs, forms or review rounds. Each "How we will know it worked" must be something that action itself
+  can change and the follow-up can check (e.g. "Every lower AI recommendation for Female employees reviewed in
+  calibration before ratings were final").
 - Groups marked as low sample must not be treated as conclusive. Where gap_vs_comparison_group is "Could be chance", say the
   gap may be chance and recommend gathering more data rather than corrective action.
 - A flag is a screening signal, not proof of discrimination: say "potential adverse impact" and recommend investigation.

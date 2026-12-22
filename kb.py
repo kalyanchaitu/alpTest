@@ -170,7 +170,7 @@ def queries_for(payload: dict) -> list[tuple[str, str]]:
                        "judgement competencies behaviours evidence criteria calibration where bias enters"))
         tprs = [_num(g.get("true_positive_rate")) for g in groups if g.get("true_positive_rate")]
         if len(tprs) > 1 and max(tprs) - min(tprs) > 10:
-            qs.append(("AI misses strong performers", "true positive rate misses strong performers second-level review sign-off AI recommendation lower than reference rating flagged group"))
+            qs.append(("AI misses strong performers", "true positive rate misses strong performers lower AI recommendations reviewed in calibration reference rating flagged group"))
     if any(g.get("low_sample") for d in payload.get("dimensions", []) for g in d.get("groups", [])):
         qs.append(("Small groups", "small groups uncertainty fewer than 30 people pool cycles"))
     qs.append(("Vendor accountability", "share findings vendor model team explanation remediation plan retest"))

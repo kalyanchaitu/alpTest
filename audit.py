@@ -687,8 +687,8 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared, method: "
                 f"{lo.group} top performers are missed more often ({L})",
                 f"Of the employees {who} rated {top}, the AI recommended {pct(lo.tpr)} of {lo.group} employees that high, "
                 f"against {pct(hi.tpr)} of {hi.group} (gap {pct(r.tpr_gap)}).",
-                [f"Re-review the {lo.group} top performers the AI under-rated before ratings feed pay or promotion decisions.",
-                 "Flag every case where the AI recommendation and the reference rating are a full band apart for a second look."],
+                [f"Review the {lo.group} top performers the AI under-rated in the existing calibration meeting, before ratings feed pay or promotion decisions.",
+                 "Bring cases where the AI recommendation and the reference rating are a full band apart to that same meeting; do not add a separate review step."],
                 evidence=f"Equal opportunity difference (true positive rate): {lo.group} {pct(lo.tpr)} vs {hi.group} {pct(hi.tpr)}; "
                          f"gap {pct(r.tpr_gap)} (threshold {p.eo_thr * 100:.0f} points)",
                 owner="Line managers with HR Business Partner", when="Before ratings feed pay or promotion",

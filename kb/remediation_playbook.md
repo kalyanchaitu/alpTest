@@ -16,8 +16,8 @@ Ask the vendor or model owner for the list of inputs and their influence on the 
 ## [PLAY-4] Tighten criteria and evidence
 Tie every rating criterion to documented role objectives. Replace vague criteria such as "leadership presence" or "culture fit" with observable behaviours, and require specific evidence for top and bottom ratings.
 
-## [PLAY-5] Add human checks where the AI disagrees
-Require a second-level review whenever the AI rates an employee lower than their objective results suggest, until the next audit shows the gap has closed. Reviewers should form their own view before seeing the AI recommendation, to avoid anchoring on it.
+## [PLAY-5] Use the checkpoints you already have where the AI disagrees
+Where the AI rates an employee lower than their objective results suggest, take the case to the existing calibration meeting rather than adding a new approval layer, until the next audit shows the gap has closed. Reviewers form their own view before seeing the AI recommendation, to avoid anchoring on it. Avoid extra forms, sign-offs or review rounds: a fix that adds work for managers tends to be skipped.
 
 ## [PLAY-6] Do not correct by group
 Do not add points or adjust quotas for a demographic group to close a gap. It treats the symptom, hides the cause and can create new unfairness. Fix the inputs, criteria and process that produce the gap.

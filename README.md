@@ -40,7 +40,7 @@ The remediation report doesn't rely on the model's general knowledge for what to
 
 | Document | Sections | What it covers |
 |---|---|---|
-| `hr_policy.md` (sample) | POL-1 to POL-9 | AI ratings are advisory, calibration, second-level review, monitoring, what happens when adverse impact is found, appeals, data protection |
+| `hr_policy.md` (sample) | POL-1 to POL-9 | AI ratings are advisory, calibration, lower AI recommendations reviewed in calibration (no extra sign-off layer), monitoring, what happens when adverse impact is found, appeals, data protection |
 | `rating_framework.md` | FRAME-1 to FRAME-4 | How the overall score and bands are built; where judgement (and bias) enters |
 | `fairness_metrics_guide.md` | FAIR-1 to FAIR-6 | Disparate impact ratio and the four-fifths rule, parity, equalized odds, AI recommendation vs reference rating gaps, small groups, limits |
 | `remediation_playbook.md` (sample) | PLAY-1 to PLAY-9 | Calibration, proxy audits, criteria and evidence, human checks, vendor, monitoring, communication |

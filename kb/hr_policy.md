@@ -16,8 +16,8 @@ HR Business Partners run calibration for their functions and own the rating time
 ## [POL-4] Calibration before ratings are final
 Before ratings are released, each function holds a calibration panel chaired by the HR Business Partner with at least two managers from outside the team being reviewed. Where the fairness audit flags a group, the panel must review a sample of ratings for that group against documented evidence (KPI results, goal achievement and examples of behaviour) before any rating in the function is finalised. Changes made in calibration must be recorded with a reason.
 
-## [POL-5] Second-level review
-Any AI recommendation that is lower than the reference rating, for an employee in a flagged group, requires sign-off by the manager's manager. Second-level reviewers must not see the AI recommendation until they have formed their own view from the evidence.
+## [POL-5] Lower AI recommendations are reviewed in calibration
+Where an AI recommendation is lower than the reference rating for an employee in a flagged group, the case is reviewed in the calibration meeting that already takes place before ratings are final. No separate sign-off or approval step is added, so the process stays simple for managers and HR. Whoever reviews the case forms their own view from the evidence before seeing the AI recommendation.
 
 ## [POL-6] Fairness monitoring
 People Analytics audits AI recommendations every rating cycle, before ratings are released, and again after final ratings are confirmed. The audit compares top-rating rates by gender, age group and region, using the disparate impact ratio with a threshold of 0.80, and compares AI ratings with management ratings. Groups with fewer than 30 employees are reported but not used to draw conclusions. Audit reports are kept for at least three years.
