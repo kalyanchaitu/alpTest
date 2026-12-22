@@ -158,6 +158,7 @@ class Prepared:
     dpd_thr: float = DPD_THR  # statistical parity difference threshold (adjustable)
     eo_thr: float = EO_THR    # threshold for the TPR and FPR gaps (adjustable)
     inputs: list = field(default_factory=list)   # rating input columns (original names), stored in df as "in:<name>"
+    managers: list = field(default_factory=list) # manager attribute columns (e.g. manager_gender), stored as "mgr:<name>"
 
 
 def candidate_dims(raw: pd.DataFrame) -> list[str]:
@@ -172,7 +173,22 @@ def candidate_dims(raw: pd.DataFrame) -> list[str]:
         if 2 <= raw[c].nunique(dropna=True) <= 12:
             out.append(c)
     pref = [c for p in PREFERRED_DIMS for c in out if c.strip().lower() == p]
-    return pref + [c for c in out if c not in pref]
+    rest = [c for c in out if c not in pref]
+    rater = [c for c in rest if re.match(r"^(manager|rater|reviewer|line_manager)[_\s]", c.strip().lower())]
+    return pref + [c for c in rest if c not in rater] + rater     # rater attributes last: the manager check covers them
+
+
+def manager_columns(raw: pd.DataFrame) -> list[str]:
+    """Attributes of the person who did the rating (e.g. manager_gender, manager_age_group): columns named manager_*
+    or rater_* with 2-12 values. Identifiers such as manager_id are personal and never used."""
+    out = []
+    for c in raw.columns:
+        lc = str(c).strip().lower()
+        if not re.match(r"^(manager|rater|reviewer|line_manager)[_\s]", lc) or is_personal(c) or "score" in lc:
+            continue
+        if 2 <= raw[c].nunique(dropna=True) <= 12:
+            out.append(c)
+    return out[:3]
 
 
 def input_columns(raw: pd.DataFrame) -> list[str]:
@@ -321,6 +337,9 @@ def prepare(raw: pd.DataFrame, dims: list[str] | None = None, top: str = DEFAULT
     df["mgmt_score"] = m_score[keep].to_numpy() if m_score is not None else np.nan
     df["ai_rating"] = ai_rating[keep].to_numpy() if ai_rating is not None else None
     df["mgmt_rating"] = m_rating[keep].to_numpy() if m_rating is not None else None
+    managers = manager_columns(sub)
+    for c in managers:
+        df[f"mgr:{c}"] = sub[c].astype(str).str.strip().map(lambda v: guardrails.clean_label(v)[0] or "Unknown").to_numpy()
     inputs = input_columns(sub)
     for c in inputs:
         df[f"in:{c}"] = pd.to_numeric(sub[c], errors="coerce").where(lambda v: v.between(0, 100)).to_numpy()
@@ -328,7 +347,7 @@ def prepare(raw: pd.DataFrame, dims: list[str] | None = None, top: str = DEFAULT
                     has_scores=ai_score is not None and m_score is not None,
                     has_bands=ai_rating is not None and m_rating is not None, top_label=top,
                     ref_source=ref_source if ref_source in REF_SOURCES else DEFAULT_REF,
-                    quality=quality, excluded=excluded, inputs=inputs)
+                    quality=quality, excluded=excluded, inputs=inputs, managers=managers)
 
 
 # --------------------------------------------------------------------------- significance
@@ -560,6 +579,123 @@ def gap_sources(p: Prepared, r: DimResult, m: Method | None) -> dict:
     return out
 
 
+def _who_rated(f: dict, which: str) -> str:
+    v = f["manager"] if which == "a" else f["comparison_manager"]
+    if re.match(r"^manager.?gender$", f["manager_col"].strip().lower()):
+        return f"a {v.lower()} manager"
+    return f"a manager in group '{v}' ({f['manager_attribute'].lower()})"
+
+
+def _raters(f: dict) -> str:
+    """Plural form, e.g. 'male managers'."""
+    w = _who_rated(f, "a")
+    return w[2:] + "s" if w.startswith("a ") and re.match(r"^manager.?gender$", f["manager_col"].strip().lower()) else w
+
+
+def manager_sentence(f: dict) -> str:
+    gaps = sorted(f["input_gaps"].items(), key=lambda kv: kv[1])
+    judged = " and ".join(f"{k} {abs(v):.1f} points" for k, v in gaps if v <= -0.5) or "manager-judged scores"
+    meas = "; ".join(f"{k} {pts(v)}" for k, v in f["measured_gaps"].items())
+    others = "; ".join(f"{g} {pts(v)}" for g, v in f["other_groups"].items())
+    return (f"{f['group']} employees ({f['dimension']}) rated by {_who_rated(f, 'a')} get {judged} lower than those rated "
+            f"by {_who_rated(f, 'b')}" + (f", while their measured results are similar ({meas})" if meas else "")
+            + f". Effect on the overall score: {pts(f['judged_effect_gap'])}."
+            + (f" The same split changes other {f['dimension'].lower()} groups' scores far less ({others})." if others else ""))
+
+
+def manager_check(p: Prepared, results: list[DimResult], m: Method | None) -> list[dict]:
+    """Rater check: within each audited group (e.g. women), do employees rated by different kinds of manager (e.g. male
+    vs female managers) get different manager-judged input scores while their measured inputs (KPIs) are similar? That
+    pattern points at the people doing the rating, not at the AI. Group averages only; every subgroup compared must
+    have at least the minimum group size."""
+    if not p.managers or m is None:
+        return []
+    judged = [x for x in m.inputs if x["scored_by"] in ("Manager judgement", "Peer or 360 feedback")]
+    measured = [x for x in m.inputs if x not in judged]
+    if not judged:
+        return []
+    df = p.df
+    out = []
+    for r in results:
+        for mc in p.managers:
+            mcol = f"mgr:{mc}"
+            for g in r.groups.itertuples():
+                if g.n < p.min_n or g.suppressed:
+                    continue
+                grp = df[df[r.dim] == g.group]
+                rows = []
+                for mv, sub in grp.groupby(mcol):
+                    if len(sub) < p.min_n:
+                        continue
+                    rows.append({"manager": str(mv), "n": int(len(sub)),
+                                 "ai_top_rate": float(sub["decision"].mean()),
+                                 "reference_top_rate": float(sub["qualified"].mean()) if p.has_truth else None,
+                                 "judged": {x["label"]: float(sub[f"in:{x['col']}"].mean()) for x in judged},
+                                 "measured": {x["label"]: float(sub[f"in:{x['col']}"].mean()) for x in measured},
+                                 "judged_effect": float(sum(sub[f"in:{x['col']}"].mean() * x["weight"] for x in judged)),
+                                 "measured_effect": float(sum(sub[f"in:{x['col']}"].mean() * x["weight"] for x in measured)),
+                                 "selected": int(sub["decision"].sum())})
+                if len(rows) < 2:
+                    continue
+                best = max(rows, key=lambda x: x["judged_effect"])
+                for row in rows:
+                    if row is best:
+                        continue
+                    jgap = row["judged_effect"] - best["judged_effect"]
+                    mgap = row["measured_effect"] - best["measured_effect"]
+                    flag = jgap <= -MATERIAL_GAP and abs(mgap) < abs(jgap) / 2
+                    pval = fisher_p(row["selected"], row["n"], best["selected"], best["n"])
+                    ratio = row["ai_top_rate"] / best["ai_top_rate"] if best["ai_top_rate"] else None
+                    lead = min(judged, key=lambda x: row["judged"][x["label"]] - best["judged"][x["label"]])
+                    out.append({
+                        "dimension": label(r.dim), "dim": r.dim, "group": str(g.group), "manager_attribute": label(mc),
+                        "manager_col": mc, "manager": row["manager"], "comparison_manager": best["manager"],
+                        "n": row["n"], "comparison_n": best["n"], "flag": bool(flag),
+                        "judged_effect_gap": jgap, "measured_effect_gap": mgap,
+                        "input_gaps": {x["label"]: row["judged"][x["label"]] - best["judged"][x["label"]] for x in judged},
+                        "measured_gaps": {x["label"]: row["measured"][x["label"]] - best["measured"][x["label"]] for x in measured},
+                        "lead": lead["label"],
+                        "ai_top_rate": row["ai_top_rate"], "comparison_ai_top_rate": best["ai_top_rate"],
+                        "reference_top_rate": row["reference_top_rate"], "comparison_reference_top_rate": best["reference_top_rate"],
+                        "top_rate_ratio": ratio, "p_value": pval, "evidence": evidence(pval)})
+    # 1. Keep a flag only where the pattern is specific to the group: the same manager split must move the group's
+    #    judged scores clearly more than it moves the other groups' (otherwise it is a general rater effect or noise).
+    for f in out:
+        others = [o for o in out if o["dim"] == f["dim"] and o["manager_col"] == f["manager_col"] and o["group"] != f["group"]]
+        f["other_groups"] = {o["group"]: o["judged_effect_gap"] for o in others}
+        if others:
+            spec = f["judged_effect_gap"] - sum(o["judged_effect_gap"] for o in others) / len(others)
+            f["specific"] = bool(spec <= -MATERIAL_GAP)
+        else:
+            f["specific"] = True
+        f["flag"] = bool(f["flag"] and f["specific"])
+        f["explained_by"] = None
+    # 2. The strongest flagged pattern per manager attribute is the primary one. A flag in another dimension that
+    #    disappears once the primary group's employees are left out is an echo of it (e.g. a region with many women),
+    #    not a separate finding.
+    for mc in p.managers:
+        flagged = sorted([f for f in out if f["manager_col"] == mc and f["flag"]], key=lambda f: f["judged_effect_gap"])
+        if not flagged:
+            continue
+        prim = flagged[0]
+        rest = df[df[prim["dim"]] != prim["group"]]
+        for f in flagged[1:]:
+            if f["dim"] == prim["dim"]:
+                continue
+            grp = rest[rest[f["dim"]] == f["group"]]
+            a = grp[grp[f"mgr:{mc}"] == f["manager"]]
+            b = grp[grp[f"mgr:{mc}"] == f["comparison_manager"]]
+            still = False
+            if len(a) >= p.min_n and len(b) >= p.min_n:
+                jg = sum((a[f"in:{x['col']}"].mean() - b[f"in:{x['col']}"].mean()) * x["weight"] for x in judged)
+                mg = sum((a[f"in:{x['col']}"].mean() - b[f"in:{x['col']}"].mean()) * x["weight"] for x in measured)
+                still = jg <= -MATERIAL_GAP and abs(mg) < abs(jg) / 2
+            if not still:
+                f["flag"] = False
+                f["explained_by"] = f"{prim['group']} ({prim['dimension']})"
+    return out
+
+
 # --------------------------------------------------------------------------- report
 @dataclass
 class Rec:
@@ -587,6 +723,22 @@ def _pv(x) -> str:
 
 def recommendations(results: list[DimResult], thr: float, p: Prepared, method: "Method | None" = None) -> list[Rec]:
     recs: list[Rec] = []
+    for f in (x for x in manager_check(p, results, method) if x["flag"]):
+        recs.append(Rec("High" if f["evidence"] == "Likely real" else "Medium",
+            f"Possible rater effect: {f['group']} employees rated by {_who_rated(f, 'a')} ({f['dimension']})",
+            manager_sentence(f) + f" The AI recommends a top rating for {pct(f['ai_top_rate'])} of them, against "
+            f"{pct(f['comparison_ai_top_rate'])} of {f['group']} employees rated by {_who_rated(f, 'b')}. The reference rating is "
+            "built from the same manager-judged inputs, so it carries the same gap and the equalized odds checks cannot see it.",
+            [f"In the existing calibration meeting, review the {f['lead'].lower()} and other manager-judged scores that "
+             f"{_raters(f)} gave to {f['group']} employees, against documented examples.",
+             "Give managers clear, observable criteria and examples for the judgement-based inputs, and ask for evidence for "
+             "low scores, as part of the normal rating guidance (no new approval step)."],
+            evidence=f"Manager-judged effect {pts(f['judged_effect_gap'])}, measured-input effect {pts(f['measured_effect_gap'])}; "
+                     f"AI top rate {pct(f['ai_top_rate'])} vs {pct(f['comparison_ai_top_rate'])} ({'p < 0.001' if f['p_value'] < 0.001 else f"p = {f['p_value']:.3f}"}); "
+                     f"n = {f['n']} vs {f['comparison_n']}",
+            owner="HR Business Partner with Line managers", when="Before ratings are final",
+            success=f"At the follow-up audit the manager-judged score gap for {f['group']} employees by {f['manager_attribute'].lower()} "
+                    f"is under {MATERIAL_GAP:.0f} point."))
     top = p.top_label
     who = REF_SOURCES[p.ref_source]["who"]
     Who = who[0].upper() + who[1:]
@@ -838,6 +990,10 @@ def report_markdown(results: list[DimResult], p: Prepared, thr: float, source: s
                       "|---|---|---|---|---|"]
             lines += [f"| {g} | {pts(v['ai_gap'])} | {pts(v['from_inputs'])} | {pts(v['from_ai'])} | {v['where']} |"
                       for g, v in src.items()]
+    mfind = [f for f in manager_check(p, results, method) if f["flag"]]
+    if p.managers and method:
+        lines += ["", f"### Does it depend on who did the rating? ({', '.join(label(c) for c in p.managers)})", ""]
+        lines += [f"- {manager_sentence(f)}" for f in mfind] or ["- No group's manager-judged scores depend on who rated them."]
     recs = recommendations(results, thr, p, method)
     lines += ["", "## Proposed actions", "",
               "| Priority | Observation | Owner | When | How we will know it worked |", "|---|---|---|---|---|"]

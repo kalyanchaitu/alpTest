@@ -302,6 +302,9 @@ def run_audit(body: dict) -> dict:
                              "evidence": x.evidence, "owner": x.owner, "when": x.when, "success": x.success}
                             for x in recs],
         "report_md": audit.report_markdown(results, p, thr, source, notes, method),
+        "manager_check": {"columns": [audit.label(c) for c in p.managers], "findings": [
+            {**{k: v for k, v in f.items() if k not in ("manager_col",)}, "sentence": audit.manager_sentence(f)}
+            for f in audit.manager_check(p, results, method)]},
         "rating_method": None if method is None else {
             "source": method.source, "source_text": audit.Method.SOURCE_TEXT[method.source],
             "inputs": method.inputs, "scored_by_options": audit.SCORED_BY},

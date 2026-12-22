@@ -1069,3 +1069,6 @@ details.adv select { width: 100%; }
 .method-row select { max-width: 190px; }
 .more-inline { margin-top: 10px; }
 .more-inline > summary { cursor: pointer; font-weight: 600; }
+
+/* Rater check table */
+tr.t-flag td { background: var(--bad-bg); }

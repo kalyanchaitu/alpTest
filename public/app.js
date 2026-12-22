@@ -345,7 +345,9 @@ function renderOverview() {
   const groupCard = (x) => `<button type="button" class="vg ${x.r.flags.impact_ratio ? "bad" : "warn"}" data-i="${x.i}">
       <span class="vg-num">${r2(x.r.worst_di)}</span><span class="vg-name">${esc(gname(x.r.worst_group, x.r.dim))}</span>
       <span class="vg-sub">${esc(label(x.r.dim))} · disparate impact ratio</span></button>`;
+  const raters = ((d.manager_check || {}).findings || []).filter((f) => f.flag);
   const also = [
+    ...raters.map((f) => `<a href="#" class="also-mgr" data-dim="${esc(f.dim)}">${esc(who(f.dim, f.group))} rated by ${esc(f.manager.toLowerCase())} managers: lower manager-judged scores</a>`),
     ...other.filter((x) => biased.length).map((x) => `${esc(label(x.r.dim))}: ${joinAnd(x.c.filter((c) => c.flag).map((c) => c.name.toLowerCase()))}`),
     ...watch.map((x) => `${esc(gname(x.r.worst_group, x.r.dim))} to monitor (${r2(x.r.worst_di)})`),
   ];
@@ -356,6 +358,7 @@ function renderOverview() {
     ${focus.length ? `<div class="vh-side"><div class="vh-label">${biased.length ? "Most affected" : "Flagged"}</div><div class="vh-groups">${focus.map(groupCard).join("")}</div>
       ${also.length ? `<p class="vh-also"><b>Also check</b> ${also.join(" · ")}</p>` : ""}</div>` : ""}`;
   $$("#ov-banner .vg").forEach((b) => (b.onclick = () => goDim(+b.dataset.i)));
+  $$("#ov-banner .also-mgr").forEach((a) => (a.onclick = (e) => { e.preventDefault(); const i = d.dims.findIndex((x) => x.dim === a.dataset.dim); if (i >= 0) goDim(i); }));
 
   $("#dim-summary").innerHTML = rows.map((x) => {
     const st = x.r.flags.impact_ratio ? ["bad", "Possible bias"] : x.nf ? ["warn", "Review"] : x.r.status === "warn" ? ["warn", "Monitor"] : ["okb", "No bias signal"];
@@ -477,6 +480,7 @@ function renderGroups() {
   $("#src-read").innerHTML = sourcesReadout(r, srcs);
   $("#p-src").innerHTML = Object.keys(srcs).length ? `<div class="chart">${chartSources(r, srcs, chartW("#p-src"))}</div>${tableInputs(r, srcs)}`
     : `<div class="note-box">${d.rating_method ? "No group has enough people to split its score gap." : "Add the input scores the rating is built from (for example kpi_score, competency_score, behaviour_score) and an AI recommendation score to see where a gap arises."}</div>`;
+  renderManager(r);
   $("#dim-table").innerHTML = `<div class="table-wrap">${tableDim(r)}</div>`;
   const wMore = Math.max(380, chartW("#dim-chart"));
   $("#p-mix").innerHTML = d.has_bands ? `<div class="chart">${chartMix(r, wMore)}</div>` : "";
@@ -799,6 +803,32 @@ function tableInputs(r, srcs) {
   return `<details class="more-inline"><summary>Input by input</summary>
     <p class="hint">Weights: ${esc(m ? m.source_text : "")}. Change them in Settings, under How ratings are built.</p>
     <div class="table-wrap"><table class="data"><thead><tr><th>Group</th><th>Input</th><th>Scored by</th><th class="num">Weight</th><th class="num">Average gap</th><th class="num">Effect on score</th></tr></thead><tbody>${rows.join("")}</tbody></table></div></details>`;
+}
+
+/* Rater check: within each group, are employees rated by one kind of manager given lower manager-judged scores
+   (behaviours, competencies) while their measured results (KPIs) are similar? */
+function renderManager(r) {
+  const d = state.data, mc = d.manager_check || { columns: [], findings: [] };
+  if (!mc.columns.length) {
+    $("#mgr-read").textContent = "";
+    $("#p-mgr").innerHTML = `<div class="note-box">Add a column about who did the rating (for example <code>manager_gender</code>) to check whether scores depend on the manager.</div>`;
+    return;
+  }
+  const rows = mc.findings.filter((f) => f.dim === r.dim);
+  const flagged = rows.filter((f) => f.flag);
+  const rater = (f, which) => { const v = which === "a" ? f.manager : f.comparison_manager; return /^manager.?gender$/i.test(f.manager_attribute.replace(/ /g, "_")) ? `${v.toLowerCase()} managers` : `${f.manager_attribute.toLowerCase()} ${v}`; };
+  $("#mgr-read").innerHTML = flagged.length
+    ? flagged.map((f) => { const gaps = Object.entries(f.input_gaps).sort((a, b) => a[1] - b[1]).filter(([, v]) => v <= -0.5).map(([k, v]) => `${esc(k)} ${Math.abs(v).toFixed(1)} points`);
+        const others = Object.entries(f.other_groups || {}).map(([g, v]) => `${esc(who(r.dim, g, false))} ${pts(v)}`);
+        return `<b>${esc(who(r.dim, f.group))} rated by ${esc(rater(f, "a"))} get ${joinAnd(gaps)} lower</b> than those rated by ${esc(rater(f, "b"))}, while their KPI results are similar.${others.length ? ` For ${joinAnd(others.map((o) => o.replace(/ ([−+]?[\d.]+ pts)$/, " ($1)")))} the manager makes little difference.` : ""} The reference rating uses the same scores, so the other checks can't see this.`; }).join("<br>")
+    : `No separate pattern by ${esc(label(r.dim).toLowerCase())}: no group's manager-judged scores depend on who rated them.${rows.filter((f) => f.explained_by).map((f) => ` The difference for ${esc(gname(f.group, r.dim))} comes from the ${esc(f.explained_by)} pattern and disappears without those employees.`).join("")}`;
+  const tr = rows.map((f) => `<tr class="${f.flag ? "t-flag" : ""}"><td>${esc(gname(f.group, r.dim))}</td><td>${esc(f.manager)} vs ${esc(f.comparison_manager)}</td><td class="num">${f.n} / ${f.comparison_n}</td>
+      <td class="num ${f.flag ? "t-bad" : ""}">${pts(f.judged_effect_gap)}</td><td class="num">${pts(f.measured_effect_gap)}</td>
+      <td class="num">${pct(f.ai_top_rate, 1)} vs ${pct(f.comparison_ai_top_rate, 1)}</td>
+      <td>${f.flag ? `<span class="st"><span class="dot bad"></span>Possible rater effect</span>` : f.explained_by ? `<span class="muted">Explained by ${esc(f.explained_by)}</span>` : `<span class="st"><span class="dot okb"></span>No pattern</span>`}</td></tr>`).join("");
+  $("#p-mgr").innerHTML = rows.length ? `<div class="table-wrap"><table class="data"><thead><tr><th>Group</th><th>${esc(mc.columns.join(", "))}</th><th class="num">People</th><th class="num">Manager-judged scores</th><th class="num">KPI results</th><th class="num">Top AI recommendation</th><th>Result</th></tr></thead><tbody>${tr}</tbody></table></div>
+    <p class="hint">Effect on the overall score of each group's manager-judged inputs (behaviours, competencies) and measured inputs (KPIs), employees rated by one kind of manager against the other. Groups need at least ${d.options.min_n} people on each side.</p>`
+    : `<div class="note-box">Not enough people on each side to compare (at least ${d.options.min_n} needed).</div>`;
 }
 
 function chartMix(r, W) {

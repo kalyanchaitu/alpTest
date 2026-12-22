@@ -65,6 +65,13 @@ Rules:
   where_the_score_gap_comes_from, including groups marked Monitor. The exact mechanism inside the AI or the input is still to be confirmed, so
   present mechanisms as things to check, not facts. Where rating_method is not provided, describe causes as
   hypotheses to investigate.
+- manager_check compares, within each group, employees rated by different kinds of manager. A finding means that
+  group gets lower manager-judged input scores (e.g. Behaviours) from one kind of manager while its measured inputs
+  (KPIs) are similar: a possible rater effect, i.e. bias in the people doing the rating, not in the AI. Make each
+  finding its own observation (e.g. "Women rated by male managers get lower behaviour and competency scores"); say
+  the reference rating is built from the same inputs, so it carries the gap too; aim actions at how those managers
+  score the judged inputs, inside the existing calibration meeting. If findings is "none", say in one short sentence
+  in the Summary that no manager effect was found. Do not say this was checked if manager_check is "not available".
 - Do not recommend adjusting scores by demographic group; recommend fixing inputs, process and oversight.
 - Keep the process simple for managers and HR: fit actions into steps that already exist (the calibration meeting
   before ratings are final, the relationship with the AI vendor, the next audit). Do not propose new approval
@@ -80,7 +87,7 @@ Rules:
   p-values only in the Evidence lines. Every proposed action must answer an observation, and every observation
   must lead to at least one action or to the watch list.
 - This is not legal advice; say so once, in the Follow-up section.
-- Hard limits: about 550 words in total, not counting Sources; at most 3 observations; at most 5 proposed actions,
+- Hard limits: about 550 words in total, not counting Sources; at most 4 observations; at most 5 proposed actions,
   each Action cell under 30 words; at most 3 watch-list bullets, one sentence each. Each observation bullet is one or
   two sentences. No group or point appears in two sections: a group that is an observation is never on the watch
   list. Merge related actions rather than listing similar ones.
@@ -89,7 +96,7 @@ Use exactly these sections:
 ## Summary
 (at most 3 sentences: the most important observation, how serious and how sure it is, and the most urgent action)
 ## Observations
-(one numbered observation per affected group or closely related set of groups, most serious first, at most 3.
+(one numbered observation per affected group or closely related set of groups, most serious first, at most 4 (a manager_check finding is always one of them).
 Groups marked Monitor or whose gap could be chance go to the watch list, not here, unless a rate-gap check
 is also above its threshold; then they are an observation and not on the watch list. Format each as:
 ### O1. <plain headline that says who is affected and how, e.g. "Women aged 45+ ... get far fewer top ratings">
@@ -156,6 +163,35 @@ def method_payload(m: "audit.Method | None"):
                        for x in m.inputs]}
 
 
+def manager_payload(found: list[dict], p: "audit.Prepared"):
+    if not p.managers:
+        return "not available: the data has no manager columns (e.g. manager_gender)"
+    out = {"what_was_checked": (f"Within each group, employees rated by different kinds of manager "
+                                f"({', '.join(audit.label(c) for c in p.managers)}), on manager-judged and measured inputs"),
+           "findings": []}
+    for f in found:
+        if not f["flag"]:
+            continue
+        out["findings"].append({
+            "group": f["group"], "dimension": f["dimension"], "manager_attribute": f["manager_attribute"],
+            "rated_by": f["manager"], "compared_with": f["comparison_manager"],
+            "employees": f["n"], "comparison_employees": f["comparison_n"],
+            "manager_judged_input_gaps": {k: audit.pts(v) for k, v in f["input_gaps"].items()},
+            "measured_input_gaps": {k: audit.pts(v) for k, v in f["measured_gaps"].items()},
+            "effect_on_overall_score": audit.pts(f["judged_effect_gap"]),
+            "ai_recommendation_top_rate": audit.pct(f["ai_top_rate"]),
+            "comparison_ai_recommendation_top_rate": audit.pct(f["comparison_ai_top_rate"]),
+            "reference_top_rate": audit.pct(f["reference_top_rate"]),
+            "comparison_reference_top_rate": audit.pct(f["comparison_reference_top_rate"]),
+            "gap_vs_comparison": f["evidence"],
+            "p_value": "< 0.001" if f["p_value"] < 0.001 else f"{f['p_value']:.3f}",
+            "same_split_in_other_groups": {g: audit.pts(v) for g, v in f["other_groups"].items()},
+            "summary": audit.manager_sentence(f)})
+    if not out["findings"]:
+        out["findings"] = "none: no group's manager-judged scores depend on who rated them"
+    return out
+
+
 def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float, source: str,
                   notes: list[str] | None = None, method: "audit.Method | None" = None) -> dict:
     """Aggregate-only summary sent to the LLM. Every value is pre-formatted as it may be quoted.
@@ -200,6 +236,7 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
         "equal_opportunity_and_false_positive_rate_threshold": f"{p.eo_thr * 100:.0f} points",
         "minimum_group_size": p.min_n,
         "rating_method": method_payload(method),
+        "manager_check": manager_payload(audit.manager_check(p, results, method), p),
         "reference_source": audit.REF_SOURCES[p.ref_source]["label"] if p.has_truth else "none provided",
         "ai_recommendation_top_rate_overall": audit.pct(p.df["decision"].mean()),
         "reference_top_rate_overall": audit.pct(p.df["qualified"].mean()) if p.has_truth else None,

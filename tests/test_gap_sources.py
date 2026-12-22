@@ -189,3 +189,50 @@ def test_new_report_structure_passes_structure_check():
     missing = {c["id"]: c for c in guardrails.check_output(report.replace("## Watch list", "## Other"))}["structure"]
     assert missing["status"] == "blocked" and "Watch list" in missing["detail"]
     assert "## Observations" in llm_report.SYSTEM_PROMPT and "How we will know it worked" in llm_report.SYSTEM_PROMPT
+
+
+# --------------------------------------------------------------------------- rater (manager) check
+def test_manager_check_finds_the_planted_rater_effect():
+    p = audit.prepare(pd.read_csv(SAMPLE))
+    assert p.managers == ["manager_gender"]
+    assert "manager_gender" not in p.dims          # rater attributes are covered by the manager check, not a default dimension
+    m = audit.rating_method(p)
+    found = audit.manager_check(p, [audit.analyse(p, d) for d in p.dims], m)
+    flagged = [f for f in found if f["flag"]]
+    assert [(f["group"], f["manager"], f["comparison_manager"]) for f in flagged] == [("Female", "Male", "Female")]
+    f = flagged[0]
+    assert f["judged_effect_gap"] < -3 and abs(f["measured_effect_gap"]) < 0.5
+    assert f["input_gaps"]["Behaviours"] < -10 and f["other_groups"]["Male"] > -0.5
+    # a region with many women shows the same split, but it disappears once women are left out: an echo, not a finding
+    west = next(x for x in found if x["group"] == "West")
+    assert not west["flag"] and west["explained_by"] == "Female (Gender)"
+
+
+def test_manager_check_needs_manager_columns_and_flows_to_report():
+    raw = synthetic(behaviour_penalty=0)
+    p = audit.prepare(raw, ["group"])
+    assert p.managers == [] and audit.manager_check(p, [audit.analyse(p, "group")], audit.rating_method(p)) == []
+    pl = llm_report.build_payload([audit.analyse(p, "group")], p, 0.8, "t", [], audit.rating_method(p))
+    assert pl["manager_check"].startswith("not available")
+    out = webapi.run_audit({})
+    mc = out["payload"]["manager_check"]
+    assert mc["findings"][0]["manager_judged_input_gaps"]["Behaviours"] == "-11.3 pts"
+    assert out["recommendations"][0]["title"].startswith("Possible rater effect: Female employees rated by a male manager")
+    assert "calibration meeting" in out["recommendations"][0]["actions"][0]
+    assert "Does it depend on who did the rating?" in out["report_md"]
+    assert "manager_check" in llm_report.SYSTEM_PROMPT
+    whys = [w for p_ in out["passages"] for w in p_["why"]]
+    assert "Possible rater effect" in whys
+    text = "Women rated by male managers score -11.3 pts on Behaviours and -8.9 pts on Competencies (25.7% vs 35.3%)."
+    assert llm_report.unverified_numbers(text, out["payload"]) == []
+
+
+def test_manager_check_ignores_a_general_rater_effect_and_noise():
+    """If one kind of manager scores everyone lower, that is not specific to a group; it is not flagged here."""
+    rng = np.random.default_rng(3)
+    raw = synthetic(n=800)
+    raw["manager_gender"] = np.where(rng.random(len(raw)) < 0.5, "F", "M")
+    raw.loc[raw.manager_gender == "M", "behaviour_score"] -= 10
+    p = audit.prepare(raw, ["group"])
+    found = audit.manager_check(p, [audit.analyse(p, "group")], audit.rating_method(p))
+    assert found and not any(f["flag"] for f in found)

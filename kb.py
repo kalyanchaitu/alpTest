@@ -171,6 +171,10 @@ def queries_for(payload: dict) -> list[tuple[str, str]]:
         tprs = [_num(g.get("true_positive_rate")) for g in groups if g.get("true_positive_rate")]
         if len(tprs) > 1 and max(tprs) - min(tprs) > 10:
             qs.append(("AI misses strong performers", "true positive rate misses strong performers lower AI recommendations reviewed in calibration reference rating flagged group"))
+    mc = payload.get("manager_check")
+    if isinstance(mc, dict) and isinstance(mc.get("findings"), list) and mc["findings"]:
+        qs.append(("Possible rater effect", "manager judgement behaviours competencies criteria evidence calibration where bias enters"))
+        qs.append(("Clearer criteria for judged inputs", "tighten criteria observable behaviours specific evidence"))
     if any(g.get("low_sample") for d in payload.get("dimensions", []) for g in d.get("groups", [])):
         qs.append(("Small groups", "small groups uncertainty fewer than 30 people pool cycles"))
     qs.append(("Vendor accountability", "share findings vendor model team explanation remediation plan retest"))
@@ -184,7 +188,7 @@ def queries_for(payload: dict) -> list[tuple[str, str]]:
     return out
 
 
-def retrieve(payload: dict, max_passages: int = 12, per_query: int = 2) -> list[dict]:
+def retrieve(payload: dict, max_passages: int = 14, per_query: int = 2) -> list[dict]:
     """Passages for the remediation report. Every question first contributes its best passage (so each finding is
     covered), then remaining slots go to the next-best passages by score."""
     idx = index()
