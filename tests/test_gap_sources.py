@@ -145,3 +145,18 @@ def test_kb_retrieves_for_the_gap_source():
     out = webapi.run_audit({})
     whys = [w for p in out["passages"] for w in p["why"]]
     assert "Gap arises in the AI's own scoring" in whys
+
+
+def test_guardrails_accept_the_new_section_and_evidence_backed_cause():
+    import guardrails
+    report = ("## Executive summary\nx\n## Key findings\nx\n## Where the gap arises and likely causes\n"
+              "- Because the tool, not the inputs, drives most of the gap, the vendor should explain it.\n"
+              "## Recommended actions\n| Priority | Action | Owner | When | Success criteria |\n|---|---|---|---|---|\n"
+              "## Monitoring and governance\n- This is not legal advice.\n## Follow-up audit\nx\n")
+    checks = {c["id"]: c for c in guardrails.check_output(report)}
+    assert checks["structure"]["status"] == "pass", checks["structure"]
+    assert checks["causes"]["status"] == "pass", checks["causes"]
+    # a mechanism stated as fact, with no gap evidence, is still flagged
+    bad = report.replace("Because the tool, not the inputs, drives most of the gap, the vendor should explain it.",
+                         "The gap is caused by the vendor's training data.")
+    assert {c["id"]: c for c in guardrails.check_output(bad)}["causes"]["status"] == "flagged"

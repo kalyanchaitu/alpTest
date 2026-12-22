@@ -119,12 +119,12 @@ INPUT_NAMES = {"scope": "Question is about this audit", "injection": "No attempt
                "minimised": "Only group-level figures sent"}
 OUTPUT_NAMES = {"group_adjustment": "Never recommends changing scores by group",
                 "legal": "No legal conclusions or claims of proven discrimination",
-                "individuals": "No individual employees mentioned", "causes": "Causes stated as hypotheses",
+                "individuals": "No individual employees mentioned", "causes": "Causes stated as hypotheses or backed by the gap split",
                 "structure": "All required report sections present", "numbers": "Every number matches the audit",
                 "citations": "Only real reference passages cited"}
 BLOCKING = ("group_adjustment", "legal", "individuals")
 REPORT_SECTIONS = [("Executive summary", r"executive summary"), ("Key findings", r"key findings"),
-                   ("Likely causes", r"likely causes"), ("Recommended actions", r"recommended actions"),
+                   ("Where the gap arises and likely causes", r"(where[^\n]{0,40})?likely causes"), ("Recommended actions", r"recommended actions"),
                    ("Monitoring and governance", r"monitoring"),
                    ("Follow-up audit", r"follow.?up")]
 
@@ -207,8 +207,14 @@ def _is_individual(s: str) -> bool:
     return bool(EMAIL.search(s) or EMP_ID.search(s) or NAMED.search(s))
 
 
+# A sentence that places a gap in the inputs or in the AI's own scoring rests on the audit's gap split (measured
+# group averages), so it may be stated plainly; the mechanism behind it must still be hedged.
+GAP_SPLIT = re.compile(r"\bown scoring\b|\binput scores?\b[^.]{0,60}\b(gap|explain\w*)\b|"
+                       r"\binputs?\b[^.]{0,40}\bdrives? (most of |part of )?the gap\b", re.I)
+
+
 def _is_fact_cause(s: str) -> bool:
-    return bool(FACT_CAUSE.search(s) and not HEDGE.search(s))
+    return bool(FACT_CAUSE.search(s) and not HEDGE.search(s) and not GAP_SPLIT.search(s))
 
 
 def check_output(text: str, kind: str = "report", unverified=None, unknown_citations=None) -> list[dict]:
