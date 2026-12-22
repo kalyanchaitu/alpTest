@@ -60,7 +60,8 @@ Rules:
   the gap arises, citing its figures: if it arises in the AI's scoring, the employees' inputs do not explain it, so
   point causes and actions at the AI tool (its features, stand-ins for the group, the model) and its vendor, not at
   managers; if an input drives it, name that input and who scores it, and aim actions at how that input is scored;
-  if there is no material gap, say so. The exact mechanism inside the AI or the input is still to be confirmed, so
+  say there is no material gap only where main_source says "No material score gap", and cover every group that has
+  where_the_score_gap_comes_from, including groups marked Monitor. The exact mechanism inside the AI or the input is still to be confirmed, so
   present mechanisms as things to check, not facts. Where rating_method is not provided, describe causes as
   hypotheses to investigate.
 - Do not recommend adjusting scores by demographic group; recommend fixing inputs, process and oversight.
