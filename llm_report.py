@@ -74,14 +74,16 @@ Rules:
   p-values only in the Evidence lines. Every proposed action must answer an observation, and every observation
   must lead to at least one action or to the watch list.
 - This is not legal advice; say so once, in the Follow-up section.
-- Keep it under about 650 words. No repetition between sections.
+- Keep it under about 550 words, not counting Sources: each observation bullet is one or two sentences, and no
+  group or point appears in two sections.
 
 Use exactly these sections:
 ## Summary
 (at most 3 sentences: the most important observation, how serious and how sure it is, and the most urgent action)
 ## Observations
 (one numbered observation per affected group or closely related set of groups, most serious first, at most 5.
-Groups marked Monitor or whose gap could be chance go to the watch list, not here. Format each as:
+Groups marked Monitor or whose gap could be chance go to the watch list, not here, unless a rate-gap check
+is also above its threshold; then they are an observation and not on the watch list. Format each as:
 ### O1. <plain headline that says who is affected and how, e.g. "Women aged 45+ ... get far fewer top ratings">
 - **What we see:** the AI recommendation's top-rating rate for the group against the comparison group, and what
   the reference rating shows for the same groups.
