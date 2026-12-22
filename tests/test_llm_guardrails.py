@@ -154,7 +154,7 @@ def test_report_structure_check():
                if c["id"] == "structure")
     bad = guardrails.check_output("## Executive summary\nShort.", "report")
     s = next(c for c in bad if c["id"] == "structure")
-    assert s["status"] == "blocked" and "actions table" in s["detail"] and "Key findings" in s["detail"]
+    assert s["status"] == "blocked" and "actions table" in s["detail"] and "Observations" in s["detail"]
 
 
 # --------------------------------------------------------------------------- retry and last-resort removal
@@ -231,7 +231,7 @@ def test_report_needs_success_criteria_and_follow_up():
     old = GOOD_REPORT.replace(" Success criteria |", "").replace("## Follow-up audit", "## Next")
     c = next(c for c in guardrails.check_output(old, "report") if c["id"] == "structure")
     assert c["status"] == "blocked"
-    assert "success criteria column" in c["detail"] and "Follow-up audit" in c["detail"]
+    assert "'how we will know it worked' column" in c["detail"] and "Follow-up" in c["detail"]
 
 
 def test_rule_based_actions_have_owner_when_success_evidence():
@@ -245,5 +245,5 @@ def test_rule_based_actions_have_owner_when_success_evidence():
     high = [r for r in recs if r.title.startswith("AI recommendations may under-rate")]
     assert high and all("p " in r.evidence and "n = " in r.evidence for r in high)
     md = audit.report_markdown(res, p, 0.8, "sample")
-    assert "| Priority | Finding | Owner | When | Success criteria |" in md
+    assert "| Priority | Observation | Owner | When | How we will know it worked |" in md
     assert "## Follow-up audit" in md and audit.follow_up_date() in md and "**Evidence:**" in md

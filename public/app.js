@@ -864,13 +864,13 @@ function rulesHtml() {
   const d = state.data;
   const badge = (x) => `<span class="badge ${x.priority === "High" ? "bad" : x.priority === "Medium" ? "warn" : "small"}">${x.priority}</span>`;
   return `<h2>Summary</h2><p>${esc(d.summary)}</p>
-    <h2>Actions</h2>
-    <div class="tbl-wrap"><table class="data actions"><thead><tr><th>Priority</th><th>Finding</th><th>Owner</th><th>When</th><th>Success criteria</th></tr></thead>
+    <h2>Proposed actions</h2>
+    <div class="tbl-wrap"><table class="data actions"><thead><tr><th>Priority</th><th>Observation</th><th>Owner</th><th>When</th><th>How we will know it worked</th></tr></thead>
       <tbody>${d.recommendations.map((x) => `<tr><td>${badge(x)}</td><td><b>${esc(x.title)}</b></td><td>${esc(x.owner || "")}</td><td>${esc(x.when || "")}</td><td>${esc(x.success || "")}</td></tr>`).join("")}</tbody></table></div>
-    <h2>Findings and evidence</h2>
+    <h2>Observations and evidence</h2>
     ${d.recommendations.map((x) => `<div class="rec ${x.priority}"><h3>${badge(x)}${esc(x.title)}</h3>
       <p>${esc(x.finding)}</p>${x.evidence ? `<p class="evidence"><b>Evidence:</b> ${esc(x.evidence)}</p>` : ""}<ul>${x.actions.map((a) => `<li>${esc(a)}</li>`).join("")}</ul></div>`).join("")}
-    ${d.follow_up_date ? `<h2>Follow-up audit</h2><p>Re-run this audit by <b>${esc(fmtDate(d.follow_up_date))}</b> (90 days), or at the next appraisal cycle if sooner, with the same settings. The actions have worked when every success criterion above is met.</p>` : ""}
+    ${d.follow_up_date ? `<h2>Follow-up audit</h2><p>Re-run this audit by <b>${esc(fmtDate(d.follow_up_date))}</b> (90 days), or at the next appraisal cycle if sooner, with the same settings. The actions have worked when every check under How we will know it worked is met.</p>` : ""}
     <h2>Method</h2><p>${esc(d.method)}</p>`;
 }
 async function draftReport() {

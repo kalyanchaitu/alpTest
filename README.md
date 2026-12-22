@@ -83,7 +83,7 @@ The four checks, labelled with their standard metric names (IBM AIF360 / Microso
 | Equal opportunity difference | Among people the reference rates highly, does the AI recommend fewer in some groups? | Above 10 points |
 | False positive rate difference | Among everyone else, does the AI still recommend more in some groups? | Above 10 points |
 
-- **Remediation report:** an AI-drafted narrative (executive summary, findings, likely causes, actions table with owners and timing, monitoring), a rule-based report that always works, and downloads (PDF, Word, Markdown, CSV figures).
+- **Remediation report:** an AI-drafted report built around **observations and proposed actions**: a three-sentence summary; numbered observations (O1, O2 …), each saying what we see, where it comes from (the inputs, or added by the AI) and why it matters, with a one-line evidence note; a proposed-actions table (A1, A2 … with the observations each addresses, owner, by when and how we will know it worked); a watch list for borderline or uncertain groups; and the follow-up date. Plus a rule-based report that always works, and downloads (PDF, Word, Markdown, CSV figures).
 - **Ask the model:** a chat about the results, with suggested questions.
 - **Settings:** choose up to three dimensions and where the reference rating comes from, set how ratings are built (each input's weight and who scores it), adjust all four thresholds with sliders (disparate impact ratio, statistical parity difference, equal opportunity and false positive rate differences, minimum group size) or reset them to the defaults; the model is under **Advanced**.
 

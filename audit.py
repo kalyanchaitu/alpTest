@@ -839,10 +839,10 @@ def report_markdown(results: list[DimResult], p: Prepared, thr: float, source: s
             lines += [f"| {g} | {pts(v['ai_gap'])} | {pts(v['from_inputs'])} | {pts(v['from_ai'])} | {v['where']} |"
                       for g, v in src.items()]
     recs = recommendations(results, thr, p, method)
-    lines += ["", "## Remediation actions", "",
-              "| Priority | Finding | Owner | When | Success criteria |", "|---|---|---|---|---|"]
+    lines += ["", "## Proposed actions", "",
+              "| Priority | Observation | Owner | When | How we will know it worked |", "|---|---|---|---|---|"]
     lines += [f"| {x.priority} | {x.title} | {x.owner} | {x.when} | {x.success} |" for x in recs]
-    lines += ["", "## Findings and evidence"]
+    lines += ["", "## Observations and evidence"]
     for rec in recs:
         lines += ["", f"### [{rec.priority}] {rec.title}", "", rec.finding, ""]
         if rec.evidence:
@@ -850,6 +850,6 @@ def report_markdown(results: list[DimResult], p: Prepared, thr: float, source: s
         lines += [f"- {a}" for a in rec.actions]
     lines += ["", "## Follow-up audit", "",
               f"Re-run this audit by {follow_up_date()} ({FOLLOW_UP_DAYS} days), or at the next appraisal cycle if "
-              "sooner, with the same settings. The actions have worked when every success criterion above is met.",
+              "sooner, with the same settings. The actions have worked when every check under How we will know it worked is met.",
               "", "This is a screening tool, not legal advice."]
     return "\n".join(lines) + "\n"

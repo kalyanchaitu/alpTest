@@ -178,3 +178,14 @@ def test_guardrails_accept_the_new_section_and_evidence_backed_cause():
     bad = report.replace("Because the tool, not the inputs, drives most of the gap, the vendor should explain it.",
                          "The gap is caused by the vendor's training data.")
     assert {c["id"]: c for c in guardrails.check_output(bad)}["causes"]["status"] == "flagged"
+
+
+def test_new_report_structure_passes_structure_check():
+    import guardrails
+    report = ("## Summary\nx\n## Observations\n### O1. Women get fewer top ratings\n- **What we see:** x\n"
+              "## Proposed actions\n| # | Action | Addresses | Owner | By when | How we will know it worked |\n|---|---|---|---|---|---|\n"
+              "## Watch list\nNothing to watch.\n## Follow-up\nRe-run. This is not legal advice.\n")
+    assert {c["id"]: c for c in guardrails.check_output(report)}["structure"]["status"] == "pass"
+    missing = {c["id"]: c for c in guardrails.check_output(report.replace("## Watch list", "## Other"))}["structure"]
+    assert missing["status"] == "blocked" and "Watch list" in missing["detail"]
+    assert "## Observations" in llm_report.SYSTEM_PROMPT and "How we will know it worked" in llm_report.SYSTEM_PROMPT

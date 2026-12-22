@@ -69,37 +69,50 @@ Rules:
 - Groups marked as low sample must not be treated as conclusive. Where gap_vs_comparison_group is "Could be chance", say the
   gap may be chance and recommend gathering more data rather than corrective action.
 - A flag is a screening signal, not proof of discrimination: say "potential adverse impact" and recommend investigation.
-- If non_default_settings or data_quality lists anything, mention it in the executive summary.
-- This is not legal advice; say so once in the closing section.
-- Keep it under about 600 words: short paragraphs, no repetition.
+- If non_default_settings or data_quality lists anything, mention it in the summary.
+- Write for busy HR leaders: plain words, short sentences, one or two figures per point. Put metric names and
+  p-values only in the Evidence lines. Every proposed action must answer an observation, and every observation
+  must lead to at least one action or to the watch list.
+- This is not legal advice; say so once, in the Follow-up section.
+- Keep it under about 650 words. No repetition between sections.
 
 Use exactly these sections:
-## Executive summary
-(3-4 sentences: is the AI rating tool fair, which groups are affected, how serious)
-## Key findings
-(one short paragraph per affected dimension, citing the disparate impact ratio, top-rating rates, equal opportunity and false positive rate differences and score gap,
-ending with a line "Evidence:" that gives the disparate impact ratio against its threshold, the p_value and the group sizes
-(employees), copied from the data)
-## Where the gap arises and likely causes
-(bullets: for each affected group, where the gap arises (the inputs, or added by the AI, with figures from
-where_the_score_gap_comes_from), then the likely mechanisms to check)
-## Recommended actions
-(a Markdown table with columns: Priority | Action | Owner | When | Success criteria. Owners are roles such as HR \
-Business Partner, People Analytics, Line managers, AI vendor, Legal/Compliance. When is e.g. "Before ratings are \
-final", "Within 30 days". Success criteria say how the follow-up audit will show the action worked, e.g. "Disparate impact \
-ratio for Female at least 0.80"; rule_based_findings gives a suggested owner, timing and success criterion for each)
-## Monitoring and governance
-(bullets, ending with the not-legal-advice note)
-## Follow-up audit
-(one or two sentences: re-run the audit by follow_up_audit_date, with the same settings, and check each success
-criterion)"""
+## Summary
+(at most 3 sentences: the most important observation, how serious and how sure it is, and the most urgent action)
+## Observations
+(one numbered observation per affected group or closely related set of groups, most serious first, at most 5.
+Groups marked Monitor or whose gap could be chance go to the watch list, not here. Format each as:
+### O1. <plain headline that says who is affected and how, e.g. "Women aged 45+ ... get far fewer top ratings">
+- **What we see:** the AI recommendation's top-rating rate for the group against the comparison group, and what
+  the reference rating shows for the same groups.
+- **Where it comes from:** from where_the_score_gap_comes_from: how much of the AI-assisted rating gap the inputs
+  explain (name the leading input and who scores it) and how much is added by the AI; then the mechanisms to check.
+- **Why it matters:** the effect on these employees (top ratings drive pay rises, bonuses and promotion), and how
+  sure we are (likely real or could be chance).
+- *Evidence:* disparate impact ratio against its threshold, p_value, group sizes (employees), and the equal
+  opportunity / false positive rate differences when above their threshold, copied from the data.)
+## Proposed actions
+(a Markdown table with columns: # | Action | Addresses | Owner | By when | How we will know it worked.
+Number actions A1, A2 ... most urgent first, 4-7 actions. Addresses names the observations, e.g. "O1, O2".
+Make each action specific to where its gap comes from: the AI tool and its vendor for gaps added by the AI; how the
+named input is scored, and by whom, for gaps from the inputs. Owners are roles such as HR Business Partner, People
+Analytics, Line managers, AI vendor, Legal/Compliance. By when is e.g. "Before ratings are final", "Within 30 days".
+How we will know it worked is a check the follow-up audit can make, e.g. "Disparate impact ratio for Female at least
+0.80"; rule_based_findings suggests an owner, timing and check for each finding. Include one governance action:
+re-run this audit every rating cycle before ratings are final.)
+## Watch list
+(bullets: groups in the 0.80-0.90 watch band, gaps that could be chance and low-sample groups, each with what to
+monitor; write "Nothing to watch." if there are none)
+## Follow-up
+(one or two sentences: re-run the audit by follow_up_audit_date with the same settings and check each "How we will
+know it worked"; then the not-legal-advice note)"""
 
 GROUNDING_RULES = """
 
 Reference passages:
 You also receive numbered passages from the organisation's reference library (HR policy, rating framework,
 fairness metrics guide, remediation playbook, regulatory context). Ground the report in them:
-- Base every recommended action on one or more passages and cite them inline with their ID in square brackets,
+- Base every proposed action on one or more passages and cite them inline with their ID in square brackets,
   e.g. "Hold a calibration panel before ratings are released [POL-4]". Put the citation in the Action cell of the table.
 - Also cite passages where they explain a finding or a requirement (e.g. the four-fifths rule, appeals).
 - Cite ONLY the IDs given below. Never invent IDs, documents, laws or quotes. If no passage supports a point, say it is

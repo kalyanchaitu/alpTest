@@ -17,13 +17,16 @@ import dev_server  # noqa: E402
 import llm_report  # noqa: E402
 import webapi  # noqa: E402
 
-REPORT = ("## Executive summary\nThe AI recommends top ratings for **employees aged 45+** 0.65 times as often as for those aged 30–44, "
-          "and for women 0.75 times as often as for men [FAIR-1]. The reference rating rates these groups about the same, so the "
-          "gap most likely comes from the AI [FAIR-4].\n\n## Key findings\n- Age 45+: ratio 0.65.\n- Women: ratio 0.75.\n\n"
-          "## Likely causes\n- The AI may weight tenure (a hypothesis to check) [PLAY-3].\n\n"
-          "## Recommended actions\n| Priority | Action | Owner | When | Success criteria |\n|---|---|---|---|---|\n"
-          "| High | Hold a calibration panel before ratings are released [POL-4] | HR Business Partner | Before ratings are final | Ratio at least 0.80 |\n\n"
-          "## Monitoring and governance\n- Re-run the audit every cycle [PLAY-8].\n\n## Follow-up audit\n- Re-run in 90 days.\n\n"
+REPORT = ("## Summary\nWomen get top AI recommendations **0.58** times as often as men, and employees aged 45+ **0.60** times as often "
+          "as those aged 30–44 [FAIR-1]. Hold a calibration panel before ratings are final [POL-4].\n\n"
+          "## Observations\n### O1. Women get far fewer top ratings\n- **What we see:** ratio 0.58.\n"
+          "- **Where it comes from:** partly the input scores, led by Behaviours (manager judgement), and partly added by the AI.\n"
+          "- **Why it matters:** top ratings drive pay and promotion; the gap is likely real.\n"
+          "### O2. Employees aged 45+ get fewer top ratings\n- **What we see:** ratio 0.60.\n"
+          "- **Where it comes from:** mostly added by the AI; the AI may weight tenure (a hypothesis to check) [PLAY-3].\n\n"
+          "## Proposed actions\n| # | Action | Addresses | Owner | By when | How we will know it worked |\n|---|---|---|---|---|---|\n"
+          "| A1 | Hold a calibration panel before ratings are released [POL-4] | O1, O2 | HR Business Partner | Before ratings are final | Ratio at least 0.80 |\n\n"
+          "## Watch list\n- Re-run the audit every cycle [PLAY-8].\n\n## Follow-up\n- Re-run in 90 days.\n\n"
           "This is not legal advice.\n\n## Sources\n[FAIR-1] Metrics guide\n[POL-4] HR Policy: Calibration")
 
 

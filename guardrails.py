@@ -123,10 +123,9 @@ OUTPUT_NAMES = {"group_adjustment": "Never recommends changing scores by group",
                 "structure": "All required report sections present", "numbers": "Every number matches the audit",
                 "citations": "Only real reference passages cited"}
 BLOCKING = ("group_adjustment", "legal", "individuals")
-REPORT_SECTIONS = [("Executive summary", r"executive summary"), ("Key findings", r"key findings"),
-                   ("Where the gap arises and likely causes", r"(where[^\n]{0,40})?likely causes"), ("Recommended actions", r"recommended actions"),
-                   ("Monitoring and governance", r"monitoring"),
-                   ("Follow-up audit", r"follow.?up")]
+REPORT_SECTIONS = [("Summary", r"(executive )?summary"), ("Observations", r"(observations|key findings)"),
+                   ("Proposed actions", r"(proposed|recommended) actions"), ("Watch list", r"(watch list|monitoring)"),
+                   ("Follow-up", r"follow.?up")]
 
 
 def _check(cid: str, status: str, detail: str = "", names=None) -> dict:
@@ -232,11 +231,11 @@ def check_output(text: str, kind: str = "report", unverified=None, unknown_citat
                       f"Stated as fact: “{_short(hits[0])}”" if hits else ""))
     if kind == "report":
         missing = [name for name, rx in REPORT_SECTIONS if not re.search(r"^#{1,3}\s*" + rx, text, re.I | re.M)]
-        head = re.search(r"^\s*\|\s*priority\s*\|.*$", text, re.I | re.M)
+        head = re.search(r"^\s*\|\s*(#|no\.?|priority)\s*\|.*$", text, re.I | re.M)
         if not head:
             missing.append("actions table")
-        elif not re.search(r"success", head.group(0), re.I):
-            missing.append("success criteria column")
+        elif not re.search(r"success|how we will know|worked", head.group(0), re.I):
+            missing.append("'how we will know it worked' column")
         if not re.search(r"not legal advice", text, re.I):
             missing.append("not-legal-advice note")
         out.append(_check("structure", "blocked" if missing else "pass",
