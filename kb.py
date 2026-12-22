@@ -162,8 +162,8 @@ def queries_for(payload: dict) -> list[tuple[str, str]]:
             qs.append(("AI recommends lower than the reference rating",
                        "reference rating groups same AI recommendation lower gap comes from AI inputs model"))
         mains = [str((g.get("where_the_score_gap_comes_from") or {}).get("main_source", "")) for g in flagged]
-        if any(m.startswith("Mostly in the AI") or m.startswith("Both") for m in mains):
-            qs.append(("Gap arises in the AI's own scoring",
+        if any(m.startswith("Mostly added by the AI") or m.startswith("Both") for m in mains):
+            qs.append(("Gap is added by the AI",
                        "vendor explain model features stand-ins retest AI recommendation lower same inputs"))
         if any(m.startswith("Mostly in the inputs") or m.startswith("Both") for m in mains):
             qs.append(("Gap arises in a judgement-based input",
@@ -184,7 +184,7 @@ def queries_for(payload: dict) -> list[tuple[str, str]]:
     return out
 
 
-def retrieve(payload: dict, max_passages: int = 10, per_query: int = 2) -> list[dict]:
+def retrieve(payload: dict, max_passages: int = 12, per_query: int = 2) -> list[dict]:
     """Passages for the remediation report. Every question first contributes its best passage (so each finding is
     covered), then remaining slots go to the next-best passages by score."""
     idx = index()

@@ -207,9 +207,9 @@ def _is_individual(s: str) -> bool:
     return bool(EMAIL.search(s) or EMP_ID.search(s) or NAMED.search(s))
 
 
-# A sentence that places a gap in the inputs or in the AI's own scoring rests on the audit's gap split (measured
+# A sentence that places a gap in the inputs or says the AI added it rests on the audit's gap split (measured
 # group averages), so it may be stated plainly; the mechanism behind it must still be hedged.
-GAP_SPLIT = re.compile(r"\bown scoring\b|\binput scores?\b[^.]{0,60}\b(gap|explain\w*)\b|"
+GAP_SPLIT = re.compile(r"\bown scoring\b|\badded by the ai\b|\binput scores?\b[^.]{0,60}\b(gap|explain\w*)\b|"
                        r"\binputs?\b[^.]{0,40}\bdrives? (most of |part of )?the gap\b", re.I)
 
 

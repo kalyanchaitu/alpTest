@@ -34,7 +34,7 @@ def test_bm25_ranks_the_obvious_section_first():
 
 def test_retrieval_covers_each_finding(payload):
     ids = [p["id"] for p in kb.retrieve(payload)]
-    assert len(ids) <= 10 and len(ids) == len(set(ids))
+    assert len(ids) <= 12 and len(ids) == len(set(ids))
     for must in ("POL-4", "PLAY-3", "PLAY-6", "POL-5"):   # calibration, proxies, no group adjustment, 2nd review
         assert must in ids, must
     assert all(p["why"] for p in kb.retrieve(payload))

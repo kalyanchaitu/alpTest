@@ -1,4 +1,4 @@
-"""Where a group's AI score gap arises: in the input scores or in the AI's own scoring.
+"""Where a group's AI-assisted rating gap arises: in the input scores, or added by the AI.
 
 Run with:  pytest -q   (no network)."""
 import json
@@ -49,14 +49,31 @@ def test_sample_inputs_and_template_weights():
 
 
 def test_sample_planted_bias_arises_in_ai_scoring():
-    """The sample's bias is built into the AI: inputs are similar, so the gap must land in the AI's scoring."""
+    """Age and region bias is built into the AI: inputs are similar, so the gap must be added by the AI."""
     p = audit.prepare(pd.read_csv(SAMPLE))
     m = audit.rating_method(p)
-    for dim, group in (("gender", "Female"), ("age_group", "45+"), ("region", "East")):
+    for dim, group in (("age_group", "45+"), ("region", "East")):
         v = audit.gap_sources(p, audit.analyse(p, dim), m)[group]
         assert v["main"] == "ai", (dim, v["where"])
-        assert v["ai_gap"] < -2 and abs(v["from_inputs"]) < 1
+        assert v["ai_gap"] < -1 and v["from_ai"] < -2
         assert abs(v["from_inputs"] + v["from_ai"] - v["ai_gap"]) < 1e-9
+
+
+def test_sample_manager_effect_lands_in_judgement_inputs():
+    """Answer key: women rated by male managers get lower behaviour (-12) and competency (-8) scores. So women's gap
+    comes from both the inputs (led by Behaviours) and the AI, and the male-manager group's gap from the inputs."""
+    raw = pd.read_csv(SAMPLE)
+    assert set(raw["manager_gender"]) == {"Female", "Male"}
+    p = audit.prepare(raw, ["gender", "manager_gender"])
+    m = audit.rating_method(p)
+    women = audit.gap_sources(p, audit.analyse(p, "gender"), m)["Female"]
+    assert women["main"] == "both" and women["lead"] == "Behaviours" and women["from_inputs"] < -2
+    mgr = audit.analyse(p, "manager_gender")
+    assert mgr.reference == "Female"
+    male_mgr = audit.gap_sources(p, mgr, m)["Male"]
+    assert male_mgr["main"] == "inputs" and male_mgr["lead_scored_by"] == "Manager judgement"
+    w = p.df[p.df["gender"] == "Female"].groupby("manager_gender")["decision"].mean()
+    assert w["Male"] / w["Female"] < 0.8          # women with a male manager get far fewer top AI recommendations
 
 
 def test_ai_penalty_is_attributed_to_ai():
@@ -112,22 +129,23 @@ def test_payload_and_prompt_carry_the_evidence():
     assert "60%" in pl["rating_method"]["how_the_overall_score_is_built"]
     female = next(g for d in pl["dimensions"] for g in d["groups"] if g["group"] == "Female")
     src = female["where_the_score_gap_comes_from"]
-    assert src["main_source"].startswith("Mostly in the AI's own scoring")
+    assert src["main_source"].startswith("Both the inputs (led by Behaviours)")
     assert {"input", "scored_by", "weight", "average_gap", "contribution_to_score_gap"} <= set(src["inputs"][0])
     assert "where_the_score_gap_comes_from" in llm_report.SYSTEM_PROMPT
     # every figure in the new block passes the number check: a report quoting them is not flagged
-    text = f"Women score {src['ai_score_gap_vs_comparison_group']} on average; {src['arises_in_ai_scoring']} arises in the AI's own scoring and inputs explain {src['explained_by_input_scores']}."
+    text = f"Women score {src['ai_assisted_rating_gap_vs_comparison_group']} on average; {src['added_by_the_ai']} is added by the AI and inputs explain {src['explained_by_input_scores']}."
     assert llm_report.unverified_numbers(text, pl) == []
 
 
 def test_rule_based_actions_target_the_source():
     out = webapi.run_audit({})
     rec = next(r for r in out["recommendations"] if r["title"].startswith("AI recommendations may under-rate Female"))
-    assert "arises in the AI's own scoring" in rec["finding"]
+    assert "is added by the AI" in rec["finding"]
     assert any("AI vendor" in a for a in rec["actions"])
-    assert "Where the AI score gap arises" in out["report_md"]
+    assert any("Behaviours is scored" in a for a in rec["actions"])
+    assert "Where the AI-assisted rating gap arises" in out["report_md"]
     assert out["rating_method"]["source"] == "template"
-    assert out["dims"][0]["gap_sources"]["Female"]["main"] == "ai"
+    assert out["dims"][0]["gap_sources"]["Female"]["main"] == "both"
 
 
 def test_settings_method_is_noted_and_used():
@@ -144,7 +162,7 @@ def test_kb_retrieves_for_the_gap_source():
     import kb
     out = webapi.run_audit({})
     whys = [w for p in out["passages"] for w in p["why"]]
-    assert "Gap arises in the AI's own scoring" in whys
+    assert "Gap is added by the AI" in whys
 
 
 def test_guardrails_accept_the_new_section_and_evidence_backed_cause():

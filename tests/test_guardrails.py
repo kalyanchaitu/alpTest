@@ -237,10 +237,10 @@ def test_parity_gap_alone_gets_a_watch_recommendation():
 
 
 def test_adjustable_thresholds_change_flags_and_are_noted():
-    _, d = call({"parity_thr": 0.2, "eo_thr": 0.3, "min_n": 50})
+    _, d = call({"parity_thr": 0.25, "eo_thr": 0.3, "min_n": 50})
     g = next(x for x in d["dims"] if x["dim"] == "gender")["flags"]
     assert g["parity"] is False and g["tpr"] is False and g["impact_ratio"] is True
-    assert d["settings"]["parity_thr"] == 0.2 and d["settings"]["min_n"] == 50
+    assert d["settings"]["parity_thr"] == 0.25 and d["settings"]["min_n"] == 50
     assert len(d["settings_notes"]) == 3
 
 

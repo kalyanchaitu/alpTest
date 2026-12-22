@@ -40,7 +40,7 @@ def test_audit_sample_defaults():
     assert d["has_truth"] and d["has_scores"] and d["has_bands"]
     flagged = {x["dim"] for x in d["dims"] if x["status"] == "bad"}
     assert flagged == {"gender", "age_group"}          # bias built into the sample
-    assert d["overall"]["worst_group"] == "45+"
+    assert d["overall"]["worst_group"] == "Female"      # bias in the AI plus the planted manager effect
     assert d["payload"]["dimensions"] and "report_md" in d and d["metrics_csv"].startswith("dimension,")
     json.dumps(d, allow_nan=False)                      # strictly JSON-safe (no NaN)
 

@@ -7,7 +7,7 @@ const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pct = (x, d = 0) => (x == null ? "—" : (x * 100).toFixed(d) + "%");
 const r2 = (x) => (x == null ? "—" : x.toFixed(2));
-const pts = (x) => (x == null ? "—" : (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(1) + " pts");
+const pts = (x) => (x == null ? "—" : (Math.abs(x) < 0.05 ? "" : x > 0 ? "+" : "−") + Math.abs(x).toFixed(1) + " pts");
 const label = (s) => String(s).replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 const STATUS = { bad: "Potential adverse impact", warn: "Monitor", ok: "Within threshold", small: "Low sample" };
 const BAND_VARS = { "Outstanding": "--b-out", "Exceeds Expectations": "--b-exc", "Meets Expectations": "--b-meets",
@@ -120,6 +120,7 @@ function who(dim, g, cap = true) {
   else if (d.startsWith("age")) s = /^under|^over|^below|^above/i.test(v) ? `employees ${v.toLowerCase()}` : `employees aged ${v.replace("-", "–")}`;
   else if (d === "region") s = `employees from the ${v} region`;
   else if (d === "department" || d === "function") s = `employees in ${v}`;
+  else if (/^manager.?gender$/.test(d)) s = `employees with a ${v.toLowerCase()} manager`;
   else s = `${label(dim).toLowerCase()} group “${v}”`;
   return cap ? s[0].toUpperCase() + s.slice(1) : s;
 }
@@ -211,6 +212,7 @@ function shortName(dim, g) {
   if (d === "gender") return { male: "Men", female: "Women" }[v.toLowerCase()] || v;
   if (d.startsWith("age")) return /^under|^over/i.test(v) ? `Age ${v.toLowerCase()}` : `Age ${v.replace("-", "–")}`;
   if (d === "region") return `${v} region`;
+  if (/^manager.?gender$/.test(d)) return `${v} manager`;
   return v;
 }
 
@@ -592,7 +594,7 @@ function tipGroup(r, g) {
   if (d.has_truth) t += `<br>Reference rating: top for ${pct(g.mgmt_rate, 1)}`;
   t += `<br>Disparate impact ratio ${r2(g.impact_ratio)} vs ${esc(gname(r.reference))}`;
   if (g.p_value != null) t += `<br>${esc(evidenceText(g))}`;
-  if (d.has_scores) t += `<br>AI score vs reference ${pts(g.score_gap)}`;
+  if (d.has_scores) t += `<br>AI-assisted rating vs reference ${pts(g.score_gap)}`;
   return t;
 }
 
@@ -756,16 +758,16 @@ function chartScores(r, W) {
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Average AI recommendation and reference scores by group">${s}</svg>`;
 }
 
-/* Where a group's AI score gap arises: the part its input scores explain (each input's gap x weight) and the part
-   that arises in the AI's own scoring. Bars grow left for a gap against the group, right for one in its favour. */
+/* Where a group's AI-assisted rating gap arises: the part its input scores explain (each input's gap x weight) and
+   the part added by the AI. Bars grow left for a gap against the group, right for one in its favour. */
 function sourcesReadout(r, srcs) {
   const e = Object.entries(srcs).filter(([, v]) => v.main !== "none").sort((a, b) => Math.abs(b[1].ai_gap) - Math.abs(a[1].ai_gap))[0];
-  if (!e) return Object.keys(srcs).length ? `No group's average AI score differs from ${esc(who(r.dim, r.reference, false))}'s by 1 point or more.` : "";
+  if (!e) return Object.keys(srcs).length ? `No group's average AI-assisted rating differs from ${esc(who(r.dim, r.reference, false))}'s by 1 point or more.` : "";
   const [g, v] = e, gW = who(r.dim, g), refW = who(r.dim, r.reference, false);
-  const base = `${esc(gW)} score ${pts(v.ai_gap).replace(" pts", " points")} against ${esc(refW)} on average.`;
-  if (v.main === "ai") return `${base} <b>${pts(v.from_ai).replace(" pts", " points")} of that arises in the AI's own scoring</b>: their input scores are about the same (${pts(v.from_inputs)}), so the inputs don't explain it.`;
-  if (v.main === "inputs") return `${base} <b>Most of it comes from the input scores</b>, led by ${esc(v.lead)} (${esc(v.lead_scored_by.toLowerCase())}), not from the AI's scoring.`;
-  return `${base} Part comes from the input scores (led by ${esc(v.lead)}) and part arises in the AI's own scoring.`;
+  const base = `The AI-assisted rating for ${esc(who(r.dim, g, false))} is ${pts(v.ai_gap).replace(" pts", " points")} against ${esc(refW)} on average.`;
+  if (v.main === "ai") return `${base} <b>${pts(v.from_ai).replace(" pts", " points")} of that is added by the AI</b>: their input scores are about the same (${pts(v.from_inputs)}), so the inputs don't explain it.`;
+  if (v.main === "inputs") return `${base} <b>Most of it comes from the input scores</b>, led by ${esc(v.lead)} (${esc(v.lead_scored_by.toLowerCase())}), not added by the AI.`;
+  return `${base} Part comes from the input scores (led by ${esc(v.lead)}) and part is added by the AI.`;
 }
 function chartSources(r, srcs, W) {
   const rows = Object.entries(srcs), LAB = 150, PADR = 16, bh = 14, gap = 3, rowH = 2 * bh + gap + 20, top = 8;
@@ -776,7 +778,7 @@ function chartSources(r, srcs, W) {
   rows.forEach(([g, v], i) => {
     const grp = r.groups.find((x) => x.group === g) || { group: g, n: 0 };
     const y0 = top + i * rowH + 4, y1 = y0 + bh + gap;
-    const tip = esc(`<b>${g}</b> vs ${r.reference}<br>AI score gap ${pts(v.ai_gap)}<br>From input scores ${pts(v.from_inputs)}<br>From the AI's own scoring ${pts(v.from_ai)}<br>${v.where}`);
+    const tip = esc(`<b>${g}</b> vs ${r.reference}<br>AI-assisted rating gap ${pts(v.ai_gap)}<br>From input scores ${pts(v.from_inputs)}<br>Added by the AI ${pts(v.from_ai)}<br>${v.where}`);
     s += `<g class="row pick" data-row="${esc(g)}" data-g="${esc(g)}" style="--i:${i}">` + rowLabel(grp, y0 + bh - 2, LAB);
     s += `<rect class="hit" x="${LAB}" y="${y0 - 4}" width="${pw}" height="${rowH - 10}" data-tip="${tip}"/>`;
     [[v.from_inputs, y0, "var(--bar-ref)"], [v.from_ai, y1, v.from_ai <= -1 ? "var(--st-bad)" : "var(--bar)"]].forEach(([val, y, fill]) => {
@@ -787,9 +789,9 @@ function chartSources(r, srcs, W) {
     s += `</g>`;
   });
   s += `<line class="axis" x1="${x0}" x2="${x0}" y1="${top - 4}" y2="${H - 22}"/>`;
-  return `<p class="sub">Each group's average AI score against ${esc(gname(r.reference))}, split in two. Bars to the left work against the group.</p>
-    ${key([["--bar-ref", "From the input scores (KPIs, competencies, behaviours)"], ["--st-bad", "From the AI's own scoring"]])}
-    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Where each group's AI score gap arises">${s}</svg>`;
+  return `<p class="sub">Each group's average AI-assisted rating against ${esc(gname(r.reference))}, split in two. Bars to the left work against the group.</p>
+    ${key([["--bar-ref", "From the input scores (KPIs, competencies, behaviours)"], ["--st-bad", "Added by the AI"]])}
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Where each group's AI-assisted rating gap arises">${s}</svg>`;
 }
 function tableInputs(r, srcs) {
   const rows = Object.entries(srcs).flatMap(([g, v]) => v.inputs.map((i, k) => `<tr><td>${k ? "" : esc(gname(g))}</td><td>${esc(i.input)}</td><td>${esc(i.scored_by)}</td><td class="num">${Math.round(i.weight * 100)}%</td><td class="num">${pts(i.gap)}</td><td class="num">${pts(i.contribution)}</td></tr>`));
@@ -1120,7 +1122,7 @@ function renderSettings() {
     $("#method-rows").innerHTML = m.inputs.map((x) => `<div class="method-row" data-col="${esc(x.col)}"><span class="m-name">${esc(x.label)}</span>
       <label><input type="number" class="m-w" min="0" max="100" step="5" value="${Math.round(x.weight * 100)}" aria-label="${esc(x.label)} weight"> %</label>
       <select class="m-by" aria-label="Who scores ${esc(x.label)}">${m.scored_by_options.map((o) => `<option ${o === x.scored_by ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>`).join("");
-    $("#method-hint").textContent = `Weights now: ${m.source_text}. Weights are scaled to add up to 100%. They split each group's AI score gap into the part the inputs explain and the part that arises in the AI's own scoring.`;
+    $("#method-hint").textContent = `Weights now: ${m.source_text}. Weights are scaled to add up to 100%. They split each group's AI-assisted rating gap into the part the inputs explain and the part added by the AI.`;
   }
 }
 function readMethod() {

@@ -90,8 +90,8 @@ KNOWN_INPUTS = {
     "behavior_score": ("Behaviours", 0.2, "Manager judgement"),
 }
 MAX_INPUTS = 6
-MATERIAL_GAP = 1.0    # points: smaller AI score gaps are not split into sources
-MAIN_SHARE = 2 / 3    # a source explaining at least this share of the gap is called the main source
+MATERIAL_GAP = 1.0    # points: smaller AI-assisted rating gaps are not split into sources
+MAIN_SHARE = 0.7      # a source explaining at least this share of the gap is called the main source
 
 
 # Column names that identify a person or hold personal details the audit never needs. They are removed before
@@ -120,7 +120,9 @@ def r2(x) -> str:
 
 
 def pts(x) -> str:
-    return "—" if x is None or pd.isna(x) else f"{x:+.1f} pts"
+    if x is None or pd.isna(x):
+        return "—"
+    return "0.0 pts" if abs(x) < 0.05 else f"{x:+.1f} pts"
 
 
 def band_of(score: pd.Series) -> pd.Series:
@@ -520,9 +522,9 @@ def rating_method(p: Prepared, given: dict | None = None) -> Method | None:
 
 
 def gap_sources(p: Prepared, r: DimResult, m: Method | None) -> dict:
-    """For each group judged (enough employees), split its AI score gap against the comparison group into the part
-    the rating inputs explain (each input's gap x its weight) and the part that arises in the AI's own scoring
-    (the AI scores the group differently than its inputs would give). Group averages only."""
+    """For each group judged (enough employees), split its AI-assisted rating gap (the AI's 0-100 score) against the
+    comparison group into the part the rating inputs explain (each input's gap x its weight) and the part added by the
+    AI (the AI rates the group differently than its inputs would give). Group averages only."""
     if m is None or not p.df["ai_score"].notna().any():
         return {}
     df = p.df
@@ -546,13 +548,13 @@ def gap_sources(p: Prepared, r: DimResult, m: Method | None) -> dict:
             main, where = "none", "No material score gap"
         elif abs(from_ai) >= MAIN_SHARE * abs(ai_gap) and abs(from_inputs) < abs(from_ai):
             main = "ai"
-            where = ("Mostly in the AI's own scoring: input scores are similar to the comparison group's, but the AI "
-                     f"scores this group {'lower' if from_ai < 0 else 'higher'}")
+            where = ("Mostly added by the AI: input scores are similar to the comparison group's, but the AI-assisted "
+                     f"rating is {'lower' if from_ai < 0 else 'higher'} for this group")
         elif abs(from_inputs) >= MAIN_SHARE * abs(ai_gap):
             main = "inputs"
             where = f"Mostly in the inputs, led by {lead['input']} ({lead['scored_by'].lower()})"
         else:
-            main, where = "both", f"Both the inputs (led by {lead['input']}) and the AI's own scoring"
+            main, where = "both", f"Both the inputs (led by {lead['input']}) and the AI"
         out[str(g.group)] = {"ai_gap": ai_gap, "from_inputs": from_inputs, "from_ai": from_ai, "inputs": items,
                              "lead": lead["input"], "lead_scored_by": lead["scored_by"], "main": main, "where": where}
     return out
@@ -632,9 +634,9 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared, method: "
             srcs = [(x.group, src[str(x.group)]) for x in bad.itertuples() if str(x.group) in src]
             actions = [f"Hold AI recommendations for {names} employees for a calibration review before ratings are final."]
             if srcs:
-                finding += " Where the score gap arises: " + "; ".join(
-                    f"{gname}: of {pts(v['ai_gap'])}, the input scores explain {pts(v['from_inputs'])} and "
-                    f"{pts(v['from_ai'])} arises in the AI's own scoring" for gname, v in srcs) + "."
+                finding += " Where the gap arises: " + "; ".join(
+                    f"{gname}: of a {pts(v['ai_gap'])} gap in the AI-assisted rating, the input scores explain "
+                    f"{pts(v['from_inputs'])} and {pts(v['from_ai'])} is added by the AI" for gname, v in srcs) + "."
                 ai_side = [gname for gname, v in srcs if v["main"] in ("ai", "both")]
                 in_side = [(gname, v) for gname, v in srcs if v["main"] in ("inputs", "both")]
                 if ai_side:
@@ -812,9 +814,8 @@ def report_markdown(results: list[DimResult], p: Prepared, thr: float, source: s
               "## Method", "", method_text(thr, p), ""]
     if method:
         lines += ["## Rating method", "", f"How the overall score is built ({Method.SOURCE_TEXT[method.source]}): "
-                  f"{method.describe()}. Each group's AI score gap against the comparison group is split into the part "
-                  "the input scores explain (each input's gap times its weight) and the part that arises in the AI's own "
-                  "scoring.", ""]
+                  f"{method.describe()}. Each group's AI-assisted rating gap against the comparison group is split into the part "
+                  "the input scores explain (each input's gap times its weight) and the part added by the AI.", ""]
     if p.quality:
         lines += ["## Data quality", ""] + [f"- {q['message']}" for q in p.quality] + [""]
     lines += ["## Results by dimension"]
@@ -832,8 +833,8 @@ def report_markdown(results: list[DimResult], p: Prepared, thr: float, source: s
             lines += ["", f"Figures for groups with fewer than {MIN_SHOW} employees are hidden to protect individuals."]
         src = gap_sources(p, r, method)
         if src:
-            lines += ["", f"Where the AI score gap arises (against {r.reference}):", "",
-                      "| Group | AI score gap | From input scores | From the AI's own scoring | Main source |",
+            lines += ["", f"Where the AI-assisted rating gap arises (against {r.reference}):", "",
+                      "| Group | AI-assisted rating gap | From input scores | Added by the AI | Main source |",
                       "|---|---|---|---|---|"]
             lines += [f"| {g} | {pts(v['ai_gap'])} | {pts(v['from_inputs'])} | {pts(v['from_ai'])} | {v['where']} |"
                       for g, v in src.items()]

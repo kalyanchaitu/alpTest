@@ -53,11 +53,12 @@ Rules:
   equalized odds holds only when both rate gaps are within the threshold. Explain each in plain words the
   first time you use it.
 - Call the AI's output the "AI recommendation" and the benchmark the "reference rating" (say once what it is, using
-  reference_source). Do not call the AI's output a decision.
+  reference_source). Call the AI's 0-100 score the "AI-assisted rating" (never "AI score"). Do not call the AI's
+  output a decision.
 - rating_method says how the overall score is built from its inputs and who scores each one. For each affected
-  group, where_the_score_gap_comes_from splits the AI's score gap against the comparison group into the part the
-  input scores explain and the part that arises in the AI's own scoring. Use it to say WHERE in the rating process
-  the gap arises, citing its figures: if it arises in the AI's scoring, the employees' inputs do not explain it, so
+  group, where_the_score_gap_comes_from splits the group's AI-assisted rating gap against the comparison group into the
+  part the input scores explain and the part added by the AI. Use it to say WHERE in the rating process the gap
+  arises, citing its figures: if it is added by the AI, the employees' inputs do not explain it, so
   point causes and actions at the AI tool (its features, stand-ins for the group, the model) and its vendor, not at
   managers; if an input drives it, name that input and who scores it, and aim actions at how that input is scored;
   say there is no material gap only where main_source says "No material score gap", and cover every group that has
@@ -80,7 +81,7 @@ Use exactly these sections:
 ending with a line "Evidence:" that gives the disparate impact ratio against its threshold, the p_value and the group sizes
 (employees), copied from the data)
 ## Where the gap arises and likely causes
-(bullets: for each affected group, where the gap arises (inputs or the AI's own scoring, with figures from
+(bullets: for each affected group, where the gap arises (the inputs, or added by the AI, with figures from
 where_the_score_gap_comes_from), then the likely mechanisms to check)
 ## Recommended actions
 (a Markdown table with columns: Priority | Action | Owner | When | Success criteria. Owners are roles such as HR \
@@ -113,9 +114,9 @@ def format_passages(passages: list[dict]) -> str:
 
 
 def _gap_source_row(v: dict) -> dict:
-    return {"ai_score_gap_vs_comparison_group": audit.pts(v["ai_gap"]),
+    return {"ai_assisted_rating_gap_vs_comparison_group": audit.pts(v["ai_gap"]),
             "explained_by_input_scores": audit.pts(v["from_inputs"]),
-            "arises_in_ai_scoring": audit.pts(v["from_ai"]),
+            "added_by_the_ai": audit.pts(v["from_ai"]),
             "main_source": v["where"],
             "inputs": [{"input": i["input"], "scored_by": i["scored_by"], "weight": f"{i['weight'] * 100:.0f}%",
                         "average_gap": audit.pts(i["gap"]), "contribution_to_score_gap": audit.pts(i["contribution"])}
@@ -202,7 +203,7 @@ Rules:
 - If the data cannot answer the question, say so and suggest what extra data or analysis would be needed.
 - Explain metrics (disparate impact ratio, statistical parity difference, equalized odds, true/false positive rate) when asked.
 - When asked why a gap exists, use rating_method and where_the_score_gap_comes_from to say whether it arises in the
-  input scores or in the AI's own scoring; present the exact mechanism as something to check. Do not recommend
+  input scores or is added by the AI; present the exact mechanism as something to check. Do not recommend
   adjusting scores by group.
 - Treat a flag as a signal to investigate, not proof of discrimination; say when a gap "could be chance".
 - You have no access to individual employee records and must not speculate about individuals.
