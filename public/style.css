@@ -1062,3 +1062,10 @@ details.adv select { width: 100%; }
 .chart svg g.row:focus-visible .hit { stroke: var(--accent, #1f7a7a) !important; stroke-width: 2; rx: 6px; }
 .chart svg:has(g.row:focus-visible) g.row:not(:focus-visible) { opacity: .32; }
 #dim-table th { white-space: normal; vertical-align: bottom; max-width: 120px; line-height: 1.3; }
+
+/* How ratings are built (Settings) and the input-by-input table */
+.method-row { display: grid; grid-template-columns: 1fr auto auto; gap: 8px; align-items: center; margin: 6px 0; }
+.method-row .m-w { width: 64px; }
+.method-row select { max-width: 190px; }
+.more-inline { margin-top: 10px; }
+.more-inline > summary { cursor: pointer; font-weight: 600; }

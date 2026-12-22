@@ -54,7 +54,15 @@ Rules:
   first time you use it.
 - Call the AI's output the "AI recommendation" and the benchmark the "reference rating" (say once what it is, using
   reference_source). Do not call the AI's output a decision.
-- Describe possible causes as hypotheses to investigate, not as facts.
+- rating_method says how the overall score is built from its inputs and who scores each one. For each affected
+  group, where_the_score_gap_comes_from splits the AI's score gap against the comparison group into the part the
+  input scores explain and the part that arises in the AI's own scoring. Use it to say WHERE in the rating process
+  the gap arises, citing its figures: if it arises in the AI's scoring, the employees' inputs do not explain it, so
+  point causes and actions at the AI tool (its features, stand-ins for the group, the model) and its vendor, not at
+  managers; if an input drives it, name that input and who scores it, and aim actions at how that input is scored;
+  if there is no material gap, say so. The exact mechanism inside the AI or the input is still to be confirmed, so
+  present mechanisms as things to check, not facts. Where rating_method is not provided, describe causes as
+  hypotheses to investigate.
 - Do not recommend adjusting scores by demographic group; recommend fixing inputs, process and oversight.
 - Groups marked as low sample must not be treated as conclusive. Where gap_vs_comparison_group is "Could be chance", say the
   gap may be chance and recommend gathering more data rather than corrective action.
@@ -70,8 +78,9 @@ Use exactly these sections:
 (one short paragraph per affected dimension, citing the disparate impact ratio, top-rating rates, equal opportunity and false positive rate differences and score gap,
 ending with a line "Evidence:" that gives the disparate impact ratio against its threshold, the p_value and the group sizes
 (employees), copied from the data)
-## Likely causes to investigate
-(bullets)
+## Where the gap arises and likely causes
+(bullets: for each affected group, where the gap arises (inputs or the AI's own scoring, with figures from
+where_the_score_gap_comes_from), then the likely mechanisms to check)
 ## Recommended actions
 (a Markdown table with columns: Priority | Action | Owner | When | Success criteria. Owners are roles such as HR \
 Business Partner, People Analytics, Line managers, AI vendor, Legal/Compliance. When is e.g. "Before ratings are \
@@ -102,12 +111,33 @@ def format_passages(passages: list[dict]) -> str:
     return "\n\n".join(f"[{p['id']}] {p['short']}: {p['title']}\n{p['text']}" for p in passages)
 
 
+def _gap_source_row(v: dict) -> dict:
+    return {"ai_score_gap_vs_comparison_group": audit.pts(v["ai_gap"]),
+            "explained_by_input_scores": audit.pts(v["from_inputs"]),
+            "arises_in_ai_scoring": audit.pts(v["from_ai"]),
+            "main_source": v["where"],
+            "inputs": [{"input": i["input"], "scored_by": i["scored_by"], "weight": f"{i['weight'] * 100:.0f}%",
+                        "average_gap": audit.pts(i["gap"]), "contribution_to_score_gap": audit.pts(i["contribution"])}
+                       for i in v["inputs"]]}
+
+
+def method_payload(m: "audit.Method | None"):
+    if m is None:
+        return ("not provided: the data has no input scores (e.g. KPI, competency, behaviour), so the audit cannot "
+                "say where in the rating process a gap arises")
+    return {"how_the_overall_score_is_built": m.describe(),
+            "weights_source": audit.Method.SOURCE_TEXT[m.source],
+            "inputs": [{"input": x["label"], "weight": f"{x['weight'] * 100:.0f}%", "scored_by": x["scored_by"]}
+                       for x in m.inputs]}
+
+
 def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float, source: str,
-                  notes: list[str] | None = None) -> dict:
+                  notes: list[str] | None = None, method: "audit.Method | None" = None) -> dict:
     """Aggregate-only summary sent to the LLM. Every value is pre-formatted as it may be quoted.
     Groups under audit.MIN_SHOW employees are listed without any figures."""
     dims = []
     for r in results:
+        srcs = audit.gap_sources(p, r, method)
         groups = []
         for g in r.groups.itertuples():
             if g.suppressed:
@@ -126,6 +156,8 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
             if p.has_scores:
                 row.update(avg_ai_recommendation_score=f"{g.ai_avg:.1f}", avg_reference_score=f"{g.mgmt_avg:.1f}",
                            ai_minus_reference_score=audit.pts(g.score_gap))
+            if str(g.group) in srcs:
+                row["where_the_score_gap_comes_from"] = _gap_source_row(srcs[str(g.group)])
             groups.append(row)
         dims.append({"dimension": label(r.dim), "status": STATUS_TEXT[r.status], "comparison_group": r.reference,
                      "statistical_parity_above_threshold": bool(r.dpd > p.dpd_thr),
@@ -142,6 +174,7 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
         "statistical_parity_difference_threshold": f"{p.dpd_thr * 100:.0f} percentage points",
         "equal_opportunity_and_false_positive_rate_threshold": f"{p.eo_thr * 100:.0f} points",
         "minimum_group_size": p.min_n,
+        "rating_method": method_payload(method),
         "reference_source": audit.REF_SOURCES[p.ref_source]["label"] if p.has_truth else "none provided",
         "ai_recommendation_top_rate_overall": audit.pct(p.df["decision"].mean()),
         "reference_top_rate_overall": audit.pct(p.df["qualified"].mean()) if p.has_truth else None,
@@ -153,7 +186,7 @@ def build_payload(results: list[audit.DimResult], p: audit.Prepared, thr: float,
         "rule_based_findings": [{"priority": x.priority, "title": x.title, "finding": x.finding,
                                  "evidence": x.evidence, "owner": x.owner, "when": x.when,
                                  "success_criteria": x.success}
-                                for x in audit.recommendations(results, thr, p)],
+                                for x in audit.recommendations(results, thr, p, method)],
     }
 
 
@@ -167,7 +200,9 @@ Rules:
 - Use ONLY the numbers in the audit data. Do not calculate new statistics or invent figures; copy numbers exactly.
 - If the data cannot answer the question, say so and suggest what extra data or analysis would be needed.
 - Explain metrics (disparate impact ratio, statistical parity difference, equalized odds, true/false positive rate) when asked.
-- Describe causes as hypotheses to investigate, not facts. Do not recommend adjusting scores by group.
+- When asked why a gap exists, use rating_method and where_the_score_gap_comes_from to say whether it arises in the
+  input scores or in the AI's own scoring; present the exact mechanism as something to check. Do not recommend
+  adjusting scores by group.
 - Treat a flag as a signal to investigate, not proof of discrimination; say when a gap "could be chance".
 - You have no access to individual employee records and must not speculate about individuals.
 - Use Markdown (short paragraphs, bullets or a small table) when it helps."""

@@ -147,9 +147,12 @@ def queries_for(payload: dict) -> list[tuple[str, str]]:
           ("Policy when adverse impact is found", "audit finds adverse impact threshold inform HR leadership vendor"),
           ("Do not adjust scores by group", "do not adjust scores by demographic group fix inputs criteria process"),
           ("Monitoring", "monitor audit every rating cycle report HR leadership keep records")]
+    if isinstance(payload.get("rating_method"), dict):
+        qs.append(("How the rating is built", "how the overall score is built KPI competencies behaviours weights"))
     for dim in payload.get("dimensions", []):
         groups = dim.get("groups", [])
-        flagged = [g for g in groups if g.get("status") in ("Adverse impact", "Monitor") and not g.get("low_sample")]
+        flagged = [g for g in groups if g.get("status") in ("Potential adverse impact", "Adverse impact", "Monitor")
+                   and not g.get("low_sample")]
         if not flagged:
             continue
         name = str(dim.get("dimension", "")).lower()
@@ -158,6 +161,13 @@ def queries_for(payload: dict) -> list[tuple[str, str]]:
         if any(_num(g.get("ai_minus_reference_score", g.get("ai_minus_manager_score"))) <= -1 for g in flagged):
             qs.append(("AI recommends lower than the reference rating",
                        "reference rating groups same AI recommendation lower gap comes from AI inputs model"))
+        mains = [str((g.get("where_the_score_gap_comes_from") or {}).get("main_source", "")) for g in flagged]
+        if any(m.startswith("Mostly in the AI") or m.startswith("Both") for m in mains):
+            qs.append(("Gap arises in the AI's own scoring",
+                       "vendor explain model features stand-ins retest AI recommendation lower same inputs"))
+        if any(m.startswith("Mostly in the inputs") or m.startswith("Both") for m in mains):
+            qs.append(("Gap arises in a judgement-based input",
+                       "judgement competencies behaviours evidence criteria calibration where bias enters"))
         tprs = [_num(g.get("true_positive_rate")) for g in groups if g.get("true_positive_rate")]
         if len(tprs) > 1 and max(tprs) - min(tprs) > 10:
             qs.append(("AI misses strong performers", "true positive rate misses strong performers second-level review sign-off AI recommendation lower than reference rating flagged group"))

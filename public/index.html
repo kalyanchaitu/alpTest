@@ -197,6 +197,10 @@
           <div class="q-head"><span class="q-num">3</span><div><h2 id="q3">In which functions is the gap biggest?</h2><p class="q-read" id="func-read"></p></div></div>
           <div id="p-func"></div>
         </section>
+        <section class="card qcard" aria-labelledby="q4">
+          <div class="q-head"><span class="q-num">4</span><div><h2 id="q4">Where in the rating does the gap arise?</h2><p class="q-read" id="src-read"></p></div></div>
+          <div id="p-src"></div>
+        </section>
 
         <details class="card more" id="sec-table">
           <summary><h2>More detail</h2><span class="muted small">All figures by group, rating bands and average scores</span></summary>
@@ -303,6 +307,11 @@
       <label class="rlab" for="minn">Minimum group size to judge</label>
       <div class="range"><input type="range" id="minn" min="10" max="100" step="5" value="30"><output id="minn-out">30</output></div>
       <p class="hint">Defaults: 0.80 (the four-fifths rule), 10 points, 10 points and 30 people. Changing a threshold changes every page and the AI report.</p>
+    </fieldset>
+    <fieldset id="method-set">
+      <legend>How ratings are built <button type="button" class="link-btn" id="method-reset">Reset</button></legend>
+      <div id="method-rows"></div>
+      <p class="hint" id="method-hint"></p>
     </fieldset>
     <details class="adv">
       <summary>Advanced: AI model</summary>

@@ -19,7 +19,7 @@ const ANALYSIS = new Set(["overview", "groups"]);   // views that show the Funct
 const SPARK = `<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M10 2.5l1.6 4.1 4.1 1.6-4.1 1.6L10 14l-1.6-4.2-4.1-1.6 4.1-1.6zM15.5 13l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z"/></svg>`;
 
 const state = { loaded: false, loading: false, csv: null, name: null, dims: null, top: "Exceeds or Outstanding", thr: 0.8, parity: 0.1, eo: 0.1, minN: 30, dept: "All", ref: "independent",
-  data: null, view: "overview", activeDim: 0, models: null, model: null, draft: null, chat: [], busy: false, checks: null };
+  data: null, view: "overview", activeDim: 0, models: null, model: null, draft: null, chat: [], busy: false, checks: null, method: null };
 let runTimer = null, runSeq = 0;
 
 /* ------------------------------------------------------------------ API */
@@ -46,7 +46,7 @@ async function run() {
   const seq = ++runSeq, first = !state.loaded;
   if (first) { state.loading = true; skeleton(); }
   try {
-    const data = await api("audit", { csv: state.csv, name: state.name, dims: state.dims, top: state.top, thr: state.thr, parity_thr: state.parity, eo_thr: state.eo, min_n: state.minN, dept: state.dept, ref_source: state.ref, checks: state.checks });
+    const data = await api("audit", { csv: state.csv, name: state.name, dims: state.dims, top: state.top, thr: state.thr, parity_thr: state.parity, eo_thr: state.eo, min_n: state.minN, dept: state.dept, ref_source: state.ref, checks: state.checks, method: state.method });
     if (seq !== runSeq) return false;
     state.data = data; state.dims = data.settings.dims; state.loaded = true;
     state.animate = true;   // new figures: grow the charts in again
@@ -471,6 +471,10 @@ function renderGroups() {
   $("#func-read").innerHTML = fn ? fn.read : "";
   $("#p-func").innerHTML = fn ? `<div class="chart">${chartFunc(r, fn, chartW("#p-func"))}</div>`
     : `<div class="note-box">${d.settings.dept !== "All" ? "Showing one function only: set Function to All functions to compare functions." : "Needs a function or department column in the data."}</div>`;
+  const srcs = r.gap_sources || {};
+  $("#src-read").innerHTML = sourcesReadout(r, srcs);
+  $("#p-src").innerHTML = Object.keys(srcs).length ? `<div class="chart">${chartSources(r, srcs, chartW("#p-src"))}</div>${tableInputs(r, srcs)}`
+    : `<div class="note-box">${d.rating_method ? "No group has enough people to split its score gap." : "Add the input scores the rating is built from (for example kpi_score, competency_score, behaviour_score) and an AI recommendation score to see where a gap arises."}</div>`;
   $("#dim-table").innerHTML = `<div class="table-wrap">${tableDim(r)}</div>`;
   const wMore = Math.max(380, chartW("#dim-chart"));
   $("#p-mix").innerHTML = d.has_bands ? `<div class="chart">${chartMix(r, wMore)}</div>` : "";
@@ -750,6 +754,49 @@ function chartScores(r, W) {
   return `<h3 class="sub-h">Average score out of 100</h3><p class="sub">A shorter dark bar than light bar means the AI scores the group lower than the reference rating does.</p>
     <div class="key">${KEY_AI}${keyRef()}</div>
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Average AI recommendation and reference scores by group">${s}</svg>`;
+}
+
+/* Where a group's AI score gap arises: the part its input scores explain (each input's gap x weight) and the part
+   that arises in the AI's own scoring. Bars grow left for a gap against the group, right for one in its favour. */
+function sourcesReadout(r, srcs) {
+  const e = Object.entries(srcs).filter(([, v]) => v.main !== "none").sort((a, b) => Math.abs(b[1].ai_gap) - Math.abs(a[1].ai_gap))[0];
+  if (!e) return Object.keys(srcs).length ? `No group's average AI score differs from ${esc(who(r.dim, r.reference, false))}'s by 1 point or more.` : "";
+  const [g, v] = e, gW = who(r.dim, g), refW = who(r.dim, r.reference, false);
+  const base = `${esc(gW)} score ${pts(v.ai_gap).replace(" pts", " points")} against ${esc(refW)} on average.`;
+  if (v.main === "ai") return `${base} <b>${pts(v.from_ai).replace(" pts", " points")} of that arises in the AI's own scoring</b>: their input scores are about the same (${pts(v.from_inputs)}), so the inputs don't explain it.`;
+  if (v.main === "inputs") return `${base} <b>Most of it comes from the input scores</b>, led by ${esc(v.lead)} (${esc(v.lead_scored_by.toLowerCase())}), not from the AI's scoring.`;
+  return `${base} Part comes from the input scores (led by ${esc(v.lead)}) and part arises in the AI's own scoring.`;
+}
+function chartSources(r, srcs, W) {
+  const rows = Object.entries(srcs), LAB = 150, PADR = 16, bh = 14, gap = 3, rowH = 2 * bh + gap + 20, top = 8;
+  const H = top + rows.length * rowH + 24, pw = W - LAB - PADR;
+  const m = Math.max(3, ...rows.flatMap(([, v]) => [Math.abs(v.from_inputs), Math.abs(v.from_ai)])) * 1.15;
+  const x0 = LAB + pw / 2, sx = (v) => (v / m) * (pw / 2);
+  let s = [-m, -m / 2, 0, m / 2, m].map((t) => `<line class="grid" x1="${x0 + sx(t)}" x2="${x0 + sx(t)}" y1="${top - 4}" y2="${H - 22}"/><text x="${x0 + sx(t)}" y="${H - 6}" text-anchor="middle">${t > 0 ? "+" : t < 0 ? "−" : ""}${Math.abs(t).toFixed(1)}</text>`).join("");
+  rows.forEach(([g, v], i) => {
+    const grp = r.groups.find((x) => x.group === g) || { group: g, n: 0 };
+    const y0 = top + i * rowH + 4, y1 = y0 + bh + gap;
+    const tip = esc(`<b>${g}</b> vs ${r.reference}<br>AI score gap ${pts(v.ai_gap)}<br>From input scores ${pts(v.from_inputs)}<br>From the AI's own scoring ${pts(v.from_ai)}<br>${v.where}`);
+    s += `<g class="row pick" data-row="${esc(g)}" data-g="${esc(g)}" style="--i:${i}">` + rowLabel(grp, y0 + bh - 2, LAB);
+    s += `<rect class="hit" x="${LAB}" y="${y0 - 4}" width="${pw}" height="${rowH - 10}" data-tip="${tip}"/>`;
+    [[v.from_inputs, y0, "var(--bar-ref)"], [v.from_ai, y1, v.from_ai <= -1 ? "var(--st-bad)" : "var(--bar)"]].forEach(([val, y, fill]) => {
+      const w = Math.abs(sx(val));
+      s += val < 0 ? `<path d="${barPathLeft(x0 - w, y, w, bh)}" class="grow" style="fill:${fill}" data-tip="${tip}"/><text x="${x0 - w - 6}" y="${y + bh / 2}" text-anchor="end" dominant-baseline="middle" class="ink">${pts(val)}</text>`
+        : `<path d="${barPath(x0, y, w, bh)}" class="grow" style="fill:${fill}" data-tip="${tip}"/><text x="${x0 + w + 6}" y="${y + bh / 2}" dominant-baseline="middle" class="ink">${pts(val)}</text>`;
+    });
+    s += `</g>`;
+  });
+  s += `<line class="axis" x1="${x0}" x2="${x0}" y1="${top - 4}" y2="${H - 22}"/>`;
+  return `<p class="sub">Each group's average AI score against ${esc(gname(r.reference))}, split in two. Bars to the left work against the group.</p>
+    ${key([["--bar-ref", "From the input scores (KPIs, competencies, behaviours)"], ["--st-bad", "From the AI's own scoring"]])}
+    <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Where each group's AI score gap arises">${s}</svg>`;
+}
+function tableInputs(r, srcs) {
+  const rows = Object.entries(srcs).flatMap(([g, v]) => v.inputs.map((i, k) => `<tr><td>${k ? "" : esc(gname(g))}</td><td>${esc(i.input)}</td><td>${esc(i.scored_by)}</td><td class="num">${Math.round(i.weight * 100)}%</td><td class="num">${pts(i.gap)}</td><td class="num">${pts(i.contribution)}</td></tr>`));
+  const m = state.data.rating_method;
+  return `<details class="more-inline"><summary>Input by input</summary>
+    <p class="hint">Weights: ${esc(m ? m.source_text : "")}. Change them in Settings, under How ratings are built.</p>
+    <div class="table-wrap"><table class="data"><thead><tr><th>Group</th><th>Input</th><th>Scored by</th><th class="num">Weight</th><th class="num">Average gap</th><th class="num">Effect on score</th></tr></thead><tbody>${rows.join("")}</tbody></table></div></details>`;
 }
 
 function chartMix(r, W) {
@@ -1067,6 +1114,19 @@ function renderSettings() {
   $("#eo").value = Math.round(st.eo_thr * 100); $("#eo-out").textContent = `${Math.round(st.eo_thr * 100)} pts`;
   $("#minn").value = st.min_n; $("#minn-out").textContent = st.min_n;
   $("#ref-opts").innerHTML = Object.entries(d.ref_sources || {}).map(([k, v]) => `<label><input type="radio" name="ref" value="${esc(k)}" ${k === d.settings.ref_source ? "checked" : ""}> ${esc(v)}${k === d.defaults.ref_source ? " <span class='muted'>(recommended)</span>" : ""}</label>`).join("");
+  const m = d.rating_method;
+  $("#method-set").hidden = !m;
+  if (m) {
+    $("#method-rows").innerHTML = m.inputs.map((x) => `<div class="method-row" data-col="${esc(x.col)}"><span class="m-name">${esc(x.label)}</span>
+      <label><input type="number" class="m-w" min="0" max="100" step="5" value="${Math.round(x.weight * 100)}" aria-label="${esc(x.label)} weight"> %</label>
+      <select class="m-by" aria-label="Who scores ${esc(x.label)}">${m.scored_by_options.map((o) => `<option ${o === x.scored_by ? "selected" : ""}>${esc(o)}</option>`).join("")}</select></div>`).join("");
+    $("#method-hint").textContent = `Weights now: ${m.source_text}. Weights are scaled to add up to 100%. They split each group's AI score gap into the part the inputs explain and the part that arises in the AI's own scoring.`;
+  }
+}
+function readMethod() {
+  const out = {};
+  $$("#method-rows .method-row").forEach((row) => { out[row.dataset.col] = { weight: +$(".m-w", row).value, scored_by: $(".m-by", row).value }; });
+  return out;
 }
 async function loadModels() {
   try {
@@ -1185,7 +1245,7 @@ async function useSample() {
   renderChat();
   if (await run()) { go("overview"); toast("Sample dataset loaded"); }
 }
-function resetToUpload() { state.loaded = false; state.data = null; state.csv = null; state.name = null; state.draft = null; state.chat = []; showError(""); closeChat(); route(); }
+function resetToUpload() { state.loaded = false; state.data = null; state.csv = null; state.name = null; state.draft = null; state.method = null; state.chat = []; showError(""); closeChat(); route(); }
 function exportMetrics() { if (!state.data) return; download("bias_audit_metrics.csv", state.data.metrics_csv, "text/csv"); toast("Metrics exported"); }
 
 /* ------------------------------------------------------------------ markdown (small, safe subset) */
@@ -1370,6 +1430,8 @@ function bind() {
   $("#change-data").addEventListener("click", resetToUpload);
   $("#dims").addEventListener("change", () => { state.dims = $$("#dims input:checked").map((i) => i.value); if (!state.dims.length) state.dims = null; scheduleRun(); });
   $("#ref-opts").addEventListener("change", (e) => { state.ref = e.target.value; scheduleRun(); });
+  $("#method-rows").addEventListener("change", () => { state.method = readMethod(); scheduleRun(250); });
+  $("#method-reset").addEventListener("click", () => { state.method = null; scheduleRun(0); toast("Rating method reset"); });
   $("#thr").addEventListener("input", (e) => { state.thr = +e.target.value; $("#thr-out").textContent = state.thr.toFixed(2); scheduleRun(250); });
   $("#par").addEventListener("input", (e) => { state.parity = +e.target.value / 100; $("#par-out").textContent = `${e.target.value} pts`; scheduleRun(250); });
   $("#eo").addEventListener("input", (e) => { state.eo = +e.target.value / 100; $("#eo-out").textContent = `${e.target.value} pts`; scheduleRun(250); });

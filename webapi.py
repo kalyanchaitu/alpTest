@@ -206,10 +206,13 @@ def run_audit(body: dict) -> dict:
     removed = [str(c)[:60] for c in (checks.get("removed_columns") or [])][:30]
     removed += [c for c in raw.columns if audit.is_personal(c) and c not in removed]   # e.g. the sample's IDs
 
+    method = audit.rating_method(p, body.get("method"))
     notes = audit.settings_notes(thr, top, dept, p.dims, default_dims, ref_source, dpd_thr, eo_thr, min_n)
+    if method and method.source == "settings":
+        notes.append(f"Rating method entered in Settings: {method.describe()}.")
     results = [audit.analyse(p, d, thr) for d in p.dims]
-    recs = audit.recommendations(results, thr, p)
-    payload = llm_report.build_payload(results, p, thr, source, notes)
+    recs = audit.recommendations(results, thr, p, method)
+    payload = llm_report.build_payload(results, p, thr, source, notes, method)
     worst = min(results, key=lambda r: r.worst_di)
 
     hidden_cols = ["selected", "mgmt_top", "selection_rate", "mgmt_rate", "impact_ratio", "ai_avg", "mgmt_avg",
@@ -237,6 +240,7 @@ def run_audit(body: dict) -> dict:
                       "fpr": r.fpr_gap is not None and r.fpr_gap > eo_thr,
                       "equalised_odds": r.eod is not None and r.eod > eo_thr},
             "groups": groups.to_dict(orient="records"), "distribution": dist,
+            "gap_sources": audit.gap_sources(p, r, method),
             "heatmap": audit.function_heatmap(p, r.dim) if dept == "All" else None})
 
     visible_cols = [c for c in raw.columns if not audit.is_personal(c)]
@@ -297,7 +301,10 @@ def run_audit(body: dict) -> dict:
         "recommendations": [{"priority": x.priority, "title": x.title, "finding": x.finding, "actions": x.actions,
                              "evidence": x.evidence, "owner": x.owner, "when": x.when, "success": x.success}
                             for x in recs],
-        "report_md": audit.report_markdown(results, p, thr, source, notes),
+        "report_md": audit.report_markdown(results, p, thr, source, notes, method),
+        "rating_method": None if method is None else {
+            "source": method.source, "source_text": audit.Method.SOURCE_TEXT[method.source],
+            "inputs": method.inputs, "scored_by_options": audit.SCORED_BY},
         "metrics_csv": metrics_csv,
         "payload": payload,
         "passages": kb.retrieve(payload),

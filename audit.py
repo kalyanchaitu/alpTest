@@ -77,6 +77,22 @@ DIM_PROXIES = {
     "department": "KPI scales that differ between functions, or targets that are harder to hit in some functions",
 }
 
+# Rating inputs: the parts the overall score is built from. Known names get the performance review template's
+# weights (FRAME-1: KPIs 60%, competencies 20%, behaviours 20%) and who scores them; other "*_score" columns are
+# detected too. HR can override the weights and who scores each input in Settings.
+SCORED_BY = ["Measured vs targets", "Manager judgement", "Peer or 360 feedback", "Other"]
+KNOWN_INPUTS = {
+    "kpi_score": ("KPI results", 0.6, "Measured vs targets"),
+    "kpi": ("KPI results", 0.6, "Measured vs targets"),
+    "competency_score": ("Competencies", 0.2, "Manager judgement"),
+    "competencies_score": ("Competencies", 0.2, "Manager judgement"),
+    "behaviour_score": ("Behaviours", 0.2, "Manager judgement"),
+    "behavior_score": ("Behaviours", 0.2, "Manager judgement"),
+}
+MAX_INPUTS = 6
+MATERIAL_GAP = 1.0    # points: smaller AI score gaps are not split into sources
+MAIN_SHARE = 2 / 3    # a source explaining at least this share of the gap is called the main source
+
 
 # Column names that identify a person or hold personal details the audit never needs. They are removed before
 # analysis (the web page also removes them in the browser, before upload).
@@ -139,6 +155,7 @@ class Prepared:
     min_n: int = MIN_N        # groups below this are shown but not judged (adjustable)
     dpd_thr: float = DPD_THR  # statistical parity difference threshold (adjustable)
     eo_thr: float = EO_THR    # threshold for the TPR and FPR gaps (adjustable)
+    inputs: list = field(default_factory=list)   # rating input columns (original names), stored in df as "in:<name>"
 
 
 def candidate_dims(raw: pd.DataFrame) -> list[str]:
@@ -154,6 +171,21 @@ def candidate_dims(raw: pd.DataFrame) -> list[str]:
             out.append(c)
     pref = [c for p in PREFERRED_DIMS for c in out if c.strip().lower() == p]
     return pref + [c for c in out if c not in pref]
+
+
+def input_columns(raw: pd.DataFrame) -> list[str]:
+    """Numeric 0-100 columns the overall score is built from (e.g. kpi_score, competency_score, behaviour_score).
+    Outcome columns (the AI recommendation and the reference rating) and personal columns are never inputs."""
+    out = []
+    for c in raw.columns:
+        lc = str(c).strip().lower()
+        if lc in OUTCOME_COLS or is_personal(c) or not (lc in KNOWN_INPUTS or lc.endswith("score")):
+            continue
+        v = pd.to_numeric(raw[c], errors="coerce")
+        if v.notna().mean() >= 0.8 and v.dropna().between(0, 100).mean() >= 0.95:
+            out.append(c)
+    known = [c for c in out if str(c).strip().lower() in KNOWN_INPUTS]
+    return (known + [c for c in out if c not in known])[:MAX_INPUTS]
 
 
 def _norm_band(s: pd.Series) -> pd.Series:
@@ -287,11 +319,14 @@ def prepare(raw: pd.DataFrame, dims: list[str] | None = None, top: str = DEFAULT
     df["mgmt_score"] = m_score[keep].to_numpy() if m_score is not None else np.nan
     df["ai_rating"] = ai_rating[keep].to_numpy() if ai_rating is not None else None
     df["mgmt_rating"] = m_rating[keep].to_numpy() if m_rating is not None else None
+    inputs = input_columns(sub)
+    for c in inputs:
+        df[f"in:{c}"] = pd.to_numeric(sub[c], errors="coerce").where(lambda v: v.between(0, 100)).to_numpy()
     return Prepared(df=df.reset_index(drop=True), dims=list(dims), has_truth=m_flag is not None,
                     has_scores=ai_score is not None and m_score is not None,
                     has_bands=ai_rating is not None and m_rating is not None, top_label=top,
                     ref_source=ref_source if ref_source in REF_SOURCES else DEFAULT_REF,
-                    quality=quality, excluded=excluded)
+                    quality=quality, excluded=excluded, inputs=inputs)
 
 
 # --------------------------------------------------------------------------- significance
@@ -419,6 +454,110 @@ def rating_distribution(p: Prepared, dim: str) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True)
 
 
+# --------------------------------------------------------------------------- rating method and gap sources
+@dataclass
+class Method:
+    """How the overall score is built: each input's weight (shares summing to 1) and who scores it."""
+    inputs: list        # [{"col", "label", "weight", "scored_by"}]
+    source: str         # "settings" | "template" | "estimated" | "equal"
+
+    SOURCE_TEXT = {"settings": "as entered in Settings",
+                   "template": "the performance review template (FRAME-1)",
+                   "estimated": "estimated from how the reference score relates to the inputs",
+                   "equal": "assumed equal, because no weights were given"}
+
+    def describe(self) -> str:
+        return "; ".join(f"{x['label']} {x['weight'] * 100:.0f}% ({x['scored_by'].lower()})" for x in self.inputs)
+
+
+def _input_label(col: str) -> str:
+    return KNOWN_INPUTS.get(str(col).strip().lower(), (re.sub(r"(?i)[_\s]*score$", "", str(col)).replace("_", " ")
+                                                       .strip().capitalize() or str(col),))[0]
+
+
+def rating_method(p: Prepared, given: dict | None = None) -> Method | None:
+    """The rating method used to split score gaps. `given` (from Settings) maps an input column to
+    {"weight": percent, "scored_by": one of SCORED_BY}; it is used when its weights cover every input."""
+    if not p.inputs:
+        return None
+    given = given if isinstance(given, dict) else {}
+    rows = []
+    for c in p.inputs:
+        lc = str(c).strip().lower()
+        _, w, by = KNOWN_INPUTS.get(lc, (None, None, "Other"))
+        g = given.get(c) if isinstance(given.get(c), dict) else {}
+        if g.get("scored_by") in SCORED_BY:
+            by = g["scored_by"]
+        rows.append({"col": c, "label": _input_label(c), "weight": w, "scored_by": by, "given": g.get("weight")})
+
+    def norm(ws):
+        tot = sum(ws)
+        return [w / tot for w in ws] if tot > 0 else None
+
+    try:
+        user = [float(r["given"]) for r in rows]
+    except (TypeError, ValueError):
+        user = None
+    if user and all(w >= 0 for w in user) and (ws := norm(user)):
+        source = "settings"
+    elif all(r["weight"] is not None for r in rows) and (ws := norm([r["weight"] for r in rows])):
+        source = "template"
+    else:
+        ws, source = None, "equal"
+        if p.has_scores:
+            X = p.df[[f"in:{c}" for c in p.inputs]]
+            ok = X.notna().all(axis=1) & p.df["mgmt_score"].notna()
+            if ok.sum() >= 30:
+                coef, *_ = np.linalg.lstsq(np.c_[X[ok].to_numpy(), np.ones(ok.sum())],
+                                           p.df.loc[ok, "mgmt_score"].to_numpy(), rcond=None)
+                ws = norm([max(float(w), 0.0) for w in coef[:-1]])
+                source = "estimated" if ws else "equal"
+        ws = ws or [1 / len(rows)] * len(rows)
+    for r, w in zip(rows, ws):
+        r["weight"] = w
+        r.pop("given")
+    return Method(rows, source)
+
+
+def gap_sources(p: Prepared, r: DimResult, m: Method | None) -> dict:
+    """For each group judged (enough employees), split its AI score gap against the comparison group into the part
+    the rating inputs explain (each input's gap x its weight) and the part that arises in the AI's own scoring
+    (the AI scores the group differently than its inputs would give). Group averages only."""
+    if m is None or not p.df["ai_score"].notna().any():
+        return {}
+    df = p.df
+    comp = df[df[r.dim] == r.reference]
+    out = {}
+    for g in r.groups.itertuples():
+        if g.group == r.reference or g.n < p.min_n or g.suppressed:
+            continue
+        grp = df[df[r.dim] == g.group]
+        ai_gap = float(grp["ai_score"].mean() - comp["ai_score"].mean())
+        items = []
+        for x in m.inputs:
+            col = f"in:{x['col']}"
+            gap = float(grp[col].mean() - comp[col].mean())
+            items.append({"input": x["label"], "scored_by": x["scored_by"], "weight": x["weight"],
+                          "gap": gap, "contribution": gap * x["weight"]})
+        from_inputs = sum(i["contribution"] for i in items)
+        from_ai = ai_gap - from_inputs
+        lead = max(items, key=lambda i: abs(i["contribution"]))
+        if abs(ai_gap) < MATERIAL_GAP:
+            main, where = "none", "No material score gap"
+        elif abs(from_ai) >= MAIN_SHARE * abs(ai_gap) and abs(from_inputs) < abs(from_ai):
+            main = "ai"
+            where = ("Mostly in the AI's own scoring: input scores are similar to the comparison group's, but the AI "
+                     f"scores this group {'lower' if from_ai < 0 else 'higher'}")
+        elif abs(from_inputs) >= MAIN_SHARE * abs(ai_gap):
+            main = "inputs"
+            where = f"Mostly in the inputs, led by {lead['input']} ({lead['scored_by'].lower()})"
+        else:
+            main, where = "both", f"Both the inputs (led by {lead['input']}) and the AI's own scoring"
+        out[str(g.group)] = {"ai_gap": ai_gap, "from_inputs": from_inputs, "from_ai": from_ai, "inputs": items,
+                             "lead": lead["input"], "lead_scored_by": lead["scored_by"], "main": main, "where": where}
+    return out
+
+
 # --------------------------------------------------------------------------- report
 @dataclass
 class Rec:
@@ -444,7 +583,7 @@ def _pv(x) -> str:
     return "p < 0.001" if x.p_value < 0.001 else f"p = {x.p_value:.3f}"
 
 
-def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[Rec]:
+def recommendations(results: list[DimResult], thr: float, p: Prepared, method: "Method | None" = None) -> list[Rec]:
     recs: list[Rec] = []
     top = p.top_label
     who = REF_SOURCES[p.ref_source]["who"]
@@ -489,11 +628,27 @@ def recommendations(results: list[DimResult], thr: float, p: Prepared) -> list[R
                 finding += " On average the AI scores " + "; ".join(
                     f"{x.group} {pts(x.score_gap)}" for x in bad.itertuples()) + \
                     f" against the reference score, vs {pts(ref.score_gap)} for {r.reference}."
-            recs.append(Rec("High", f"AI recommendations may under-rate {names} ({L})", finding, [
-                f"Hold AI recommendations for {names} employees for a calibration review before ratings are final.",
-                f"Check the AI's inputs for stand-ins for {L.lower()}, such as {proxies}, and remove or correct them.",
-                "Compare the AI's KPI, competency and behaviour scores for these groups with the reference assessment's to find where the gap enters.",
-                "Do not add group-based score adjustments without HR and legal review; fix the inputs and the process instead."],
+            src = gap_sources(p, r, method)
+            srcs = [(x.group, src[str(x.group)]) for x in bad.itertuples() if str(x.group) in src]
+            actions = [f"Hold AI recommendations for {names} employees for a calibration review before ratings are final."]
+            if srcs:
+                finding += " Where the score gap arises: " + "; ".join(
+                    f"{gname}: of {pts(v['ai_gap'])}, the input scores explain {pts(v['from_inputs'])} and "
+                    f"{pts(v['from_ai'])} arises in the AI's own scoring" for gname, v in srcs) + "."
+                ai_side = [gname for gname, v in srcs if v["main"] in ("ai", "both")]
+                in_side = [(gname, v) for gname, v in srcs if v["main"] in ("inputs", "both")]
+                if ai_side:
+                    actions.append(f"Ask the AI vendor to explain why the tool scores {', '.join(ai_side)} employees lower "
+                                   "than their input scores would give, to check its features for stand-ins for "
+                                   f"{L.lower()} such as {proxies}, and to fix and retest the model.")
+                for gname, v in in_side:
+                    actions.append(f"Review how {v['lead']} is scored for {gname} employees ({v['lead_scored_by'].lower()}): "
+                                   "apply the same written criteria and evidence to every group, and calibrate that input.")
+            else:
+                actions += [f"Check the AI's inputs for stand-ins for {L.lower()}, such as {proxies}, and remove or correct them.",
+                            "Add the input scores (e.g. KPI, competency, behaviour) to the audit file to find where the gap enters."]
+            actions.append("Do not add group-based score adjustments without HR and legal review; fix the inputs and the process instead.")
+            recs.append(Rec("High", f"AI recommendations may under-rate {names} ({L})", finding, actions,
                 evidence="; ".join(f"{x.group}: disparate impact ratio {r2(x.impact_ratio)} (threshold {thr:.2f}), {_pv(x)}, n = {x.n}"
                                    + (f", reference top rate {pct(x.mgmt_rate)}" if p.has_truth else "")
                                    + (f", AI − reference score {pts(x.score_gap)}" if p.has_scores else "")
@@ -643,7 +798,7 @@ def _cell(x, f, col):
 
 
 def report_markdown(results: list[DimResult], p: Prepared, thr: float, source: str,
-                    notes: list[str] | None = None) -> str:
+                    notes: list[str] | None = None, method: "Method | None" = None) -> str:
     lines = [
         "# AI Bias Audit Report: AI Recommendations for Performance Ratings", "",
         f"{date.today().isoformat()} · {source} · {len(p.df):,} employees · "
@@ -655,6 +810,11 @@ def report_markdown(results: list[DimResult], p: Prepared, thr: float, source: s
         lines += ["**Non-default settings:** " + " ".join(notes), ""]
     lines += ["## Summary", "", summary_text(results, thr, p), "",
               "## Method", "", method_text(thr, p), ""]
+    if method:
+        lines += ["## Rating method", "", f"How the overall score is built ({Method.SOURCE_TEXT[method.source]}): "
+                  f"{method.describe()}. Each group's AI score gap against the comparison group is split into the part "
+                  "the input scores explain (each input's gap times its weight) and the part that arises in the AI's own "
+                  "scoring.", ""]
     if p.quality:
         lines += ["## Data quality", ""] + [f"- {q['message']}" for q in p.quality] + [""]
     lines += ["## Results by dimension"]
@@ -670,7 +830,14 @@ def report_markdown(results: list[DimResult], p: Prepared, thr: float, source: s
                   for x in r.groups.itertuples()]
         if r.groups["suppressed"].any():
             lines += ["", f"Figures for groups with fewer than {MIN_SHOW} employees are hidden to protect individuals."]
-    recs = recommendations(results, thr, p)
+        src = gap_sources(p, r, method)
+        if src:
+            lines += ["", f"Where the AI score gap arises (against {r.reference}):", "",
+                      "| Group | AI score gap | From input scores | From the AI's own scoring | Main source |",
+                      "|---|---|---|---|---|"]
+            lines += [f"| {g} | {pts(v['ai_gap'])} | {pts(v['from_inputs'])} | {pts(v['from_ai'])} | {v['where']} |"
+                      for g, v in src.items()]
+    recs = recommendations(results, thr, p, method)
     lines += ["", "## Remediation actions", "",
               "| Priority | Finding | Owner | When | Success criteria |", "|---|---|---|---|---|"]
     lines += [f"| {x.priority} | {x.title} | {x.owner} | {x.when} | {x.success} |" for x in recs]
